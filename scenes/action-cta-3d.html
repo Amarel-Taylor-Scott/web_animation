@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Action CTA 3D</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#020617}
+  body{font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#f8fafc}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;background:radial-gradient(circle at 50% 36%,rgba(45,212,191,.22),rgba(2,6,23,.92) 74%);transition:opacity 1s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-size:clamp(38px,7vw,92px);font-weight:950;line-height:.9;letter-spacing:.13em;text-indent:.13em;text-transform:uppercase;background:linear-gradient(180deg,#fff,#99f6e4 48%,#38bdf8);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 30px rgba(45,212,191,.24))}
+  #boot .sub{max-width:760px;color:#a6b8ce;font-size:clamp(14px,1.8vw,20px);line-height:1.5;letter-spacing:.08em}
+  #boot .start{margin-top:12px;color:#bef264;font-size:12px;letter-spacing:.34em;text-indent:.34em;animation:pulse 2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.42}50%{opacity:1}}
+  #overlay{position:fixed;inset:0;z-index:18;pointer-events:none}
+  .copy{position:absolute;left:50%;transform:translateX(-50%);width:min(880px,88vw);text-align:center;text-shadow:0 12px 32px rgba(0,0,0,.72)}
+  #hook{top:7vh;font-size:clamp(26px,5.2vw,74px);font-weight:950;line-height:.92;letter-spacing:-.02em;text-transform:uppercase}
+  #sub{top:20vh;color:#cbd5e1;font-size:clamp(14px,2.2vw,26px);font-weight:700;line-height:1.35}
+  #cta{bottom:8vh;display:flex;flex-direction:column;align-items:center;gap:10px;opacity:0;transition:opacity .8s ease}
+  #cta.show{opacity:1}
+  #cta .button{padding:16px 24px;border-radius:999px;background:linear-gradient(90deg,#bef264,#22d3ee,#a78bfa);color:#020617;font-weight:950;text-transform:uppercase;letter-spacing:.1em;box-shadow:0 18px 70px rgba(34,211,238,.35)}
+  #cta .url{font-size:clamp(14px,2vw,24px);font-weight:900;color:#f8fafc;letter-spacing:.06em}
+  #safe{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:19;color:#73849f;font-size:9px;letter-spacing:.18em;text-align:center;white-space:nowrap;pointer-events:none}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 46%,rgba(0,0,5,.74) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="overlay">
+  <div id="hook" class="copy"></div>
+  <div id="sub" class="copy"></div>
+  <div id="cta" class="copy"><div class="button" id="ctaBtn"></div><div class="url" id="urlText"></div></div>
+</div>
+<div id="safe">CLEAR CALL TO ACTION · NO FAKE SCARCITY · PARAMETRIC SOCIAL VISUAL</div>
+<div id="boot">
+  <h1>ACTION VISUAL</h1>
+  <div class="sub">benefit-first 3D motion pieces for signups, sleep, travel, shopping, website visits, and learning more</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+if(typeof THREE==='undefined'){
+  document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+}
+</script>
+<script>
+const PARAMS=new URLSearchParams(location.search);
+const goal=PARAMS.get('goal')||'signup';
+const brand=PARAMS.get('brand')||'LuxePrompting';
+const url=PARAMS.get('url')||'LuxePrompting.com';
+const cta=PARAMS.get('cta')||'Get the prompts';
+const seed=(parseInt(PARAMS.get('seed')||'1',10)||1)>>>0;
+const speed=+(PARAMS.get('speed')||1);
+const TAU=Math.PI*2;
+function hash(i){const x=Math.sin(i*151.7+seed*29.3)*43758.5453123;return x-Math.floor(x)}
+function clamp(x,a,b){return Math.max(a,Math.min(b,x))}
+function smooth(a,b,x){x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x)}
+function setText(id,s){const e=document.getElementById(id);if(e)e.textContent=s}
+function webglOK(){try{const c=document.createElement('canvas');return !!(window.WebGLRenderingContext&&(c.getContext('webgl')||c.getContext('experimental-webgl')))}catch(e){return false}}
+if(typeof THREE==='undefined'||!webglOK()){window.__FATAL__='WebGL unavailable';window.__READY__=true;throw new Error('WebGL unavailable')}
+
+const COPY={
+  signup:['Turn better prompts into repeatable results','Templates, workflows, and idea engines for creators.'],
+  sleep:['Give your brain a softer landing tonight','Calm visuals, slower rhythm, fewer thoughts at bedtime.'],
+  vacation:['Your next trip should feel real before you book','Watch the scene, pick the mood, save the idea.'],
+  shop:['See the upgrade before you buy it','A product moment built around clarity, not clutter.'],
+  visit:['One useful click beats another saved post','Open the resource while the idea is still fresh.'],
+  learn:['Learn the system, not just the trick','Turn curiosity into a repeatable skill.']
+};
+const [hook,sub]=COPY[goal]||COPY.signup;
+setText('hook',PARAMS.get('hook')||hook);
+setText('sub',PARAMS.get('sub')||sub);
+setText('ctaBtn',cta);
+setText('urlText',url);
+
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance',alpha:false});
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.outputEncoding=THREE.sRGBEncoding;renderer.shadowMap.enabled=true;renderer.setClearColor(0x020617,1);document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.fog=new THREE.FogExp2(0x020617,.024);
+const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.08,900);
+const world=new THREE.Group();scene.add(world);
+scene.add(new THREE.HemisphereLight(0xcffafe,0x020617,1.45));
+const sun=new THREE.DirectionalLight(0xffffff,2.0);sun.position.set(-16,28,18);sun.castShadow=true;scene.add(sun);
+const accent=new THREE.PointLight(0x22d3ee,2.5,90);accent.position.set(0,8,12);scene.add(accent);
+const floor=new THREE.Mesh(new THREE.CircleGeometry(46,128),new THREE.MeshStandardMaterial({color:0x07111f,roughness:.55,metalness:.16}));floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;world.add(floor);
+const grid=new THREE.GridHelper(82,41,0x155e75,0x0f172a);grid.material.opacity=.26;grid.material.transparent=true;world.add(grid);
+function mat(color,em=color,ei=.05,rough=.44,metal=.1){return new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal,emissive:em,emissiveIntensity:ei,transparent:false})}
+const mats=[mat(0x22d3ee,0x083344,.18),mat(0xbef264,0x365314,.14),mat(0xa78bfa,0x581c87,.16),mat(0xfbbf24,0x713f12,.12),mat(0xfb7185,0x7f1d1d,.12)];
+const tmpM=new THREE.Matrix4(),tmpP=new THREE.Vector3(),tmpQ=new THREE.Quaternion(),tmpS=new THREE.Vector3(),tmpE=new THREE.Euler();
+function inst(geo,mat,n){const m=new THREE.InstancedMesh(geo,mat,n);m.castShadow=true;m.receiveShadow=true;world.add(m);return m}
+function setInst(mesh,i,x,y,z,rx=0,ry=0,rz=0,sx=1,sy=sx,sz=sx){tmpP.set(x,y,z);tmpE.set(rx,ry,rz);tmpQ.setFromEuler(tmpE);tmpS.set(sx,sy,sz);tmpM.compose(tmpP,tmpQ,tmpS);mesh.setMatrixAt(i,tmpM)}
+function makePts(n,size=.07,opacity=.78){const g=new THREE.BufferGeometry(),p=new Float32Array(n*3),c=new Float32Array(n*3);g.setAttribute('position',new THREE.BufferAttribute(p,3));g.setAttribute('color',new THREE.BufferAttribute(c,3));const m=new THREE.PointsMaterial({size,vertexColors:true,transparent:true,opacity,depthWrite:false,blending:THREE.AdditiveBlending});const pts=new THREE.Points(g,m);world.add(pts);return{pts,positions:p,colors:c,geo:g}}
+
+const particles=makePts(1800,.075,.72);
+const cards=inst(new THREE.BoxGeometry(3.2,4.4,.16),mats[0],18);
+const rings=inst(new THREE.TorusGeometry(1,.035,8,48),mats[1],16);
+const blocks=inst(new THREE.BoxGeometry(.85,.85,.85),mats[2],80);
+const pathLine=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xbef264,transparent:true,opacity:.85}));
+world.add(pathLine);
+const phone=new THREE.Group();world.add(phone);
+const phoneBody=new THREE.Mesh(new THREE.BoxGeometry(5.2,8.6,.34),new THREE.MeshStandardMaterial({color:0x0f172a,roughness:.26,metalness:.35,emissive:0x082f49,emissiveIntensity:.12}));phoneBody.castShadow=true;phone.add(phoneBody);
+const screen=new THREE.Mesh(new THREE.PlaneGeometry(4.55,7.65),new THREE.MeshBasicMaterial({color:0x061426,transparent:true,opacity:.88}));screen.position.z=.18;phone.add(screen);
+phone.position.set(0,5,-2);
+
+function update(t){
+  const reveal=smooth(2.4,4.2,t%8);
+  document.getElementById('cta').classList.toggle('show',reveal>.15);
+  const mood=goal==='sleep'?0.35:goal==='vacation'?0.75:goal==='shop'?1.15:goal==='learn'?0.55:1.0;
+  accent.color.set(goal==='sleep'?0x93c5fd:goal==='vacation'?0xfbbf24:goal==='shop'?0xfb7185:goal==='learn'?0xa78bfa:0x22d3ee);
+  accent.intensity=1.5+Math.sin(t*2)*.4+reveal*2.2;
+  for(let i=0;i<1800;i++){
+    const h=hash(i),u=(h+t*.045*mood)%1,a=i*2.399+t*(.2+h*.6),r=3+u*24;
+    let x=Math.cos(a)*r,y=1+u*18,z=Math.sin(a)*r;
+    if(goal==='sleep'){y=2+Math.sin(a*.5+t*.2)*3+u*8;z*=.65}
+    if(goal==='vacation'){x+=Math.sin(u*TAU+t)*2;y=1+Math.sin(u*Math.PI)*5;z+=Math.cos(u*TAU+t*.4)*2}
+    if(goal==='visit'||goal==='signup'){const funnel=1-u;x*=funnel;z*=funnel;y=1+u*14}
+    particles.positions[i*3]=x;particles.positions[i*3+1]=y;particles.positions[i*3+2]=z;
+    particles.colors[i*3]=goal==='shop'?1:goal==='sleep'?.45:.35+u*.35;
+    particles.colors[i*3+1]=goal==='vacation'?.75:goal==='signup'?1:.65+u*.3;
+    particles.colors[i*3+2]=goal==='sleep'?1:goal==='learn'?1:.85;
+  }
+  particles.geo.attributes.position.needsUpdate=true;particles.geo.attributes.color.needsUpdate=true;
+  for(let i=0;i<18;i++){const a=i/18*TAU+t*.35,r=10+Math.sin(i+t)*1.8,y=4+Math.sin(t*.7+i)*3;const pull=reveal*smooth(.1,.9,hash(i));setInst(cards,i,Math.cos(a)*r*(1-pull*.8),y+pull*2,Math.sin(a)*r*(1-pull*.8),Math.sin(t+i)*.18,a+t*.2,Math.cos(t+i)*.12,1)}
+  cards.instanceMatrix.needsUpdate=true;
+  for(let i=0;i<16;i++){const a=i/16*TAU+t*.6,r=5+i*.42;setInst(rings,i,Math.cos(a)*r,2.2+i*.32,Math.sin(a)*r,Math.PI/2,t+a,0,1+i*.04)}
+  rings.instanceMatrix.needsUpdate=true;
+  for(let i=0;i<80;i++){const row=Math.floor(i/10),col=i%10,p=smooth(i*.03,i*.03+.8,(t%8));setInst(blocks,i,(col-4.5)*.9,1+row*.75+p*3,(hash(i*7)-.5)*2.5,0,t*.5+i,0,.55)}
+  blocks.instanceMatrix.needsUpdate=true;
+  const pts=[];for(let i=0;i<80;i++){const u=i/79,a=u*TAU*1.4+t*.15;pts.push(new THREE.Vector3(Math.cos(a)*(10-u*8),2+u*10,Math.sin(a)*(10-u*8)))}pathLine.geometry.dispose();pathLine.geometry=new THREE.BufferGeometry().setFromPoints(pts);
+  phone.rotation.y=Math.sin(t*.42)*.32;phone.rotation.x=Math.sin(t*.3)*.08;phone.position.y=4.8+Math.sin(t*.7)*.28;phone.scale.setScalar(1+reveal*.12);
+}
+let ac=null,started=false;
+function initAudio(){ac=new (window.AudioContext||window.webkitAudioContext)();const g=ac.createGain();g.gain.value=.24;g.connect(ac.destination);const o=ac.createOscillator();o.type=goal==='sleep'?'sine':'triangle';o.frequency.value=goal==='sleep'?72:goal==='vacation'?132:goal==='shop'?176:110;o.connect(g);o.start();}
+function start(){if(started)return;started=true;try{initAudio();if(ac&&ac.state==='suspended')ac.resume()}catch(e){}document.getElementById('boot').classList.add('gone')}
+function render(now){requestAnimationFrame(render);const t=(now||0)/1000*speed;update(t);const a=t*.18;camera.position.lerp(new THREE.Vector3(Math.sin(a)*24,12+Math.sin(t*.25)*2,Math.cos(a)*25),.045);camera.lookAt(0,6,0);renderer.render(scene,camera)}
+addEventListener('pointerdown',start);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+if(PARAMS.get('autostart')==='1')setTimeout(start,120);
+window.__start=start;camera.position.set(0,12,25);requestAnimationFrame(render);window.__READY__=true;
+</script>
+</body>
+</html>

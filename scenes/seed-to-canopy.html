@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Seed to Canopy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#10120f}
+  body{font-family:'Inter',sans-serif;color:#e8e6dc;cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(20,22,16,.42), rgba(5,6,4,.8) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(32px,6vw,80px);letter-spacing:.28em;text-indent:.28em;
+    background:linear-gradient(180deg,#fff 18%,#c8d890 55%,#5a7a30);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(180,210,130,.22));
+  }
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:#8a9382;letter-spacing:.12em}
+  #boot .start{margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:#c8d890;animation:pulse 2.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5a6355;white-space:nowrap}
+  #keys span{color:#8a9382}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center, transparent 54%, rgba(3,4,2,.6) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div id="keys"><span>H</span>&nbsp;hide</div>
+</div>
+<div id="boot">
+  <h1>SEED&nbsp;TO&nbsp;CANOPY</h1>
+  <div class="sub">one tree, one hundred years — every season, every scar, every nest</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+
+<script>
+/* ============================================================
+   SEED TO CANOPY — a tree's biography (2D canvas).
+   100 years pass in ~62s, then the mature tree lives on.
+   Seasons cycle continuously; the ring inset adds a ring per
+   year (the lightning year stays dark in the wood).
+   Events: yr 12 nest · yr 25 the swing · yr 47 lightning ·
+   yr 68 the owl · yr 100 a hundred rings.
+   ?t0=SECONDS ?labels=0 ?autostart=1 ?seed=N ?hud=0 ?brand=
+   ============================================================ */
+const PARAMS=new URLSearchParams(location.search);
+(function(){
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;'+
+    "font-family:'Cormorant Garamond',serif;font-weight:600;"+
+    'font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;'+
+    'color:rgba(200,216,144,.5);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(180,210,130,.3)';
+  document.body.appendChild(b);
+})();
+function showFatal(title,msg){
+  window.__FATAL__=title;
+  document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;'+
+    'justify-content:center;background:#10120f;color:#e8e6dc;font-family:Inter,sans-serif;'+
+    'text-align:center;padding:32px">'+title+'<br>'+msg+'</div>';
+}
+const T0=PARAMS.has('t0')?Math.max(0,parseFloat(PARAMS.get('t0'))||0):0;
+const LABELS=PARAMS.get('labels')!=='0';
+function smooth(a,b,x){x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x);}
+function lerp(a,b,x){return a+(b-a)*x;}
+function mixc(c1,c2,x){return [lerp(c1[0],c2[0],x),lerp(c1[1],c2[1],x),lerp(c1[2],c2[2],x)];}
+function css(c,a){return 'rgba('+(c[0]|0)+','+(c[1]|0)+','+(c[2]|0)+','+(a===undefined?1:a)+')';}
+const YPS=1.62;                      // years per second (100 yrs ≈ 62s)
+function yearOf(w){ return Math.min(100,w*YPS)+(w*YPS>100?(w-100/YPS)*0.0:0); }
+const SCAR_YR=47;
+
+/* ---------- the tree skeleton (grown once, revealed by year) ---------- */
+let a0=4242;const rr=()=>{a0|=0;a0=a0+0x6D2B79F5|0;let t=Math.imul(a0^a0>>>15,1|a0);
+  t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+const branches=[]; // {x0,y0,x1,y1 (unit tree space, y up), birth, thick, depth, scar}
+function grow(x0,y0,ang,len,thick,depth,birth,scar){
+  const x1=x0+Math.cos(ang)*len, y1=y0+Math.sin(ang)*len;
+  branches.push({x0,y0,x1,y1,birth,thick,depth,scar});
+  if(depth>=5)return;
+  const kids=depth===0?3:(rr()<0.7?2:3);
+  for(let k=0;k<kids;k++){
+    const spread=(k-(kids-1)/2)*(0.55+rr()*0.25)+(rr()-0.5)*0.2;
+    const na=ang+spread*(depth===0?0.8:1);
+    const nl=len*(0.62+rr()*0.16);
+    const nb=birth+5+rr()*9;
+    grow(x1,y1,na,nl,thick*0.55,depth+1,nb,scar||(depth===0&&k===kids-1));
+  }
+}
+grow(0,0,Math.PI/2,0.30,0.060,0,0,false);            // trunk grows straight up
+const leafTips=branches.filter(b=>b.depth>=2);
+const swingBranch=branches.find(b=>b.depth===1&&b.x1>0.05)||branches[1];
+const nestBranch=branches.find(b=>b.depth===2&&b.x1<0)||branches[2];
+
+/* ============================================================
+   AUDIO — wind by season, birdsong, swing creak, storm, owl
+   ============================================================ */
+let ac=null,master=null,started=false;
+const aud={};
+function noiseBuffer(brown){
+  const len=ac.sampleRate*2.5,buf=ac.createBuffer(1,len,ac.sampleRate);
+  const d=buf.getChannelData(0); let lastV=0;
+  for(let i=0;i<len;i++){
+    const w=Math.random()*2-1;
+    if(brown){ lastV=(lastV+0.02*w)/1.02; d[i]=lastV*3.5; } else d[i]=w;
+  }
+  return buf;
+}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-18;comp.ratio.value=3.5;comp.connect(ac.destination);
+  master=ac.createGain();master.gain.value=0.9;master.connect(comp);
+  const src=ac.createBufferSource();src.buffer=noiseBuffer(false);src.loop=true;
+  aud.windF=ac.createBiquadFilter();aud.windF.type='bandpass';aud.windF.frequency.value=460;aud.windF.Q.value=0.5;
+  aud.windG=ac.createGain();aud.windG.gain.value=0.05;
+  src.connect(aud.windF);aud.windF.connect(aud.windG);aud.windG.connect(master);src.start(ac.currentTime);
+  for(const [fr,g2] of [[98,0.028],[147,0.02]]){
+    const o=ac.createOscillator();o.type='sine';o.frequency.value=fr;
+    const og=ac.createGain();og.gain.value=g2;
+    const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=360;
+    o.connect(og);og.connect(lp);lp.connect(master);o.start(ac.currentTime);
+  }
+}
+function chirp(){
+  if(!ac||!started)return;
+  const t=ac.currentTime,f0=2000+Math.random()*1500;
+  const o=ac.createOscillator();o.type='sine';
+  o.frequency.setValueAtTime(f0,t);
+  o.frequency.exponentialRampToValueAtTime(f0*1.3,t+0.05);
+  o.frequency.exponentialRampToValueAtTime(f0*0.8,t+0.12);
+  const g2=ac.createGain();
+  g2.gain.setValueAtTime(0.0001,t);
+  g2.gain.exponentialRampToValueAtTime(0.026,t+0.01);
+  g2.gain.exponentialRampToValueAtTime(0.0001,t+0.14);
+  const p=ac.createStereoPanner();p.pan.value=(Math.random()*2-1)*0.8;
+  o.connect(g2);g2.connect(p);p.connect(master);o.start(t);o.stop(t+0.16);
+}
+function creak(){
+  if(!ac||!started)return;
+  const t=ac.currentTime;
+  const o=ac.createOscillator();o.type='sawtooth';
+  o.frequency.setValueAtTime(240,t);
+  o.frequency.linearRampToValueAtTime(190,t+0.5);
+  const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=600;lp.Q.value=4;
+  const g2=ac.createGain();
+  g2.gain.setValueAtTime(0.0001,t);
+  g2.gain.linearRampToValueAtTime(0.012,t+0.18);
+  g2.gain.linearRampToValueAtTime(0.0001,t+0.55);
+  o.connect(lp);lp.connect(g2);g2.connect(master);o.start(t);o.stop(t+0.6);
+}
+function thunderCrack(){
+  if(!ac)return;
+  const t=ac.currentTime,dur=2.8;
+  const n=ac.createBufferSource();n.buffer=noiseBuffer(true);
+  const lp=ac.createBiquadFilter();lp.type='lowpass';
+  lp.frequency.setValueAtTime(3000,t);lp.frequency.exponentialRampToValueAtTime(120,t+dur);
+  const g2=ac.createGain();
+  g2.gain.setValueAtTime(0.0001,t);
+  g2.gain.exponentialRampToValueAtTime(0.5,t+0.03);
+  g2.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  n.connect(lp);lp.connect(g2);g2.connect(master);n.start(t);n.stop(t+dur+0.1);
+}
+function hoot(){
+  if(!ac||!started)return;
+  const t=ac.currentTime;
+  for(const d2 of [0,0.4]){
+    const o=ac.createOscillator();o.type='sine';
+    o.frequency.setValueAtTime(340,t+d2);
+    o.frequency.exponentialRampToValueAtTime(290,t+d2+0.3);
+    const g2=ac.createGain();
+    g2.gain.setValueAtTime(0.0001,t+d2);
+    g2.gain.exponentialRampToValueAtTime(0.04,t+d2+0.05);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+d2+0.35);
+    o.connect(g2);g2.connect(master);o.start(t+d2);o.stop(t+d2+0.4);
+  }
+}
+function decadeNote(n){
+  if(!ac||!started)return;
+  const f=440*Math.pow(2,([0,2,4,7,9][n%5]+(n%10>4?12:0)-9)/12);
+  const t=ac.currentTime,env=ac.createGain();
+  env.gain.setValueAtTime(0.0001,t);
+  env.gain.exponentialRampToValueAtTime(0.07,t+0.01);
+  env.gain.exponentialRampToValueAtTime(0.0001,t+2);
+  for(const [r2,gg] of [[1,1],[3.9,0.15]]){
+    const o=ac.createOscillator();o.type='sine';o.frequency.value=f*r2;
+    const og=ac.createGain();og.gain.value=gg;
+    o.connect(og);og.connect(env);o.start(t);o.stop(t+2);
+  }
+  env.connect(master);
+}
+
+/* ============================================================
+   RENDER
+   ============================================================ */
+const cv=document.createElement('canvas');document.body.appendChild(cv);
+const g=cv.getContext('2d');
+if(!g){showFatal('NO 2D CANVAS','This browser refused a 2D context.');}
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio,1.5);W=innerWidth;H=innerHeight;
+  cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';}
+resize();addEventListener('resize',resize);
+
+function seasonOf(w){ return (w/9)%1; } // one season-year every 9s
+const petals=[];
+function stepParticles(dt,w){
+  const se=seasonOf(w),yr=yearOf(w);
+  const leafiness=Math.min(1,yr/25);
+  let mode=null;
+  if(se<0.14)mode='blossom';
+  else if(se>0.5&&se<0.74)mode='fall';
+  else if(se>=0.76)mode='snow';
+  if(mode&&Math.random()<dt*(mode==='snow'?44:18)*leafiness){
+    petals.push({x:0.5+(Math.random()-0.5)*0.5,y:0.25+Math.random()*0.25,
+      v:0.035+Math.random()*0.05,wob:Math.random()*7,mode});
+  }
+  for(let i=petals.length-1;i>=0;i--){
+    const p=petals[i];p.y+=p.v*dt;p.x+=Math.sin(p.y*26+p.wob)*dt*0.03+dt*0.012;
+    if(p.y>0.8)petals.splice(i,1);
+  }
+}
+const MILES=[
+  [0,'a seed in good ground','year one is mostly luck'],
+  [12,'the first nest','somebody trusts the branches now'],
+  [25,'the swing','it creaks the way summers are supposed to'],
+  [SCAR_YR,'lightning','one white second, one black ring'],
+  [60,'the scar heals','wood remembers; it grows around the hurt'],
+  [68,'an owl moves in','the night shift takes the hollow'],
+  [100,'one hundred rings','count them — every year is in there'],
+];
+function draw(w,dt){
+  g.setTransform(DPR,0,0,DPR,0,0);
+  const yr=yearOf(w);
+  const se=seasonOf(w);
+  const portrait=H>W;
+  const groundY=H*0.74;
+  const day=0.6+0.4*Math.sin(w*0.07);
+  /* storm flash window: the lightning year */
+  const scarT=SCAR_YR/YPS;
+  const storm=smooth(scarT-1.6,scarT-0.6,w)*(1-smooth(scarT+1.2,scarT+2.6,w));
+  const flash=(w>scarT-0.1&&w<scarT+0.12)?1:0;
+  /* sky by season+day, darkened by storm */
+  let zen=mixc([24,32,52],[110,150,190],day), hor=mixc([40,38,52],[225,205,160],day);
+  if(se>=0.76){zen=mixc(zen,[150,160,175],0.4);hor=mixc(hor,[210,214,220],0.45);}
+  zen=mixc(zen,[28,30,38],storm*0.7);hor=mixc(hor,[58,60,68],storm*0.7);
+  const sky=g.createLinearGradient(0,0,0,groundY);
+  sky.addColorStop(0,css(zen));sky.addColorStop(1,css(hor));
+  g.fillStyle=sky;g.fillRect(0,0,W,H);
+  if(flash){g.fillStyle='rgba(240,246,255,0.85)';g.fillRect(0,0,W,H);}
+  /* distant fields */
+  g.fillStyle=css(mixc([54,72,48],[110,140,86],day*(se>=0.76?0.5:1)));
+  if(se>=0.76)g.fillStyle=css(mixc([180,188,196],[225,230,236],day));
+  g.beginPath();g.moveTo(0,groundY);
+  for(let x=0;x<=1;x+=0.02)g.lineTo(x*W,groundY-H*(0.012+0.01*Math.sin(x*9+1)));
+  g.lineTo(W,H);g.lineTo(0,H);g.closePath();g.fill();
+  /* the hill the tree stands on */
+  let hillC=mixc([62,96,52],[124,162,92],day);
+  if(se>0.5&&se<0.74)hillC=mixc(hillC,[150,118,62],smooth(0.5,0.62,se));
+  if(se>=0.76)hillC=mixc([198,205,212],[235,240,244],day);
+  g.fillStyle=css(hillC);
+  g.beginPath();g.moveTo(0,H);
+  for(let x=0;x<=1;x+=0.02)
+    g.lineTo(x*W,groundY+H*0.06-Math.exp(-Math.pow((x-0.5)/0.32,2))*H*0.055);
+  g.lineTo(W,H);g.closePath();g.fill();
+
+  /* ---------- the tree ---------- */
+  const cx2=W/2, baseY=groundY+H*0.005;
+  const SC=Math.min(W,H)*(portrait?0.92:0.78)*(1-Math.exp(-yr/26))+Math.min(W,H)*0.012;
+  const swayA=Math.sin(w*0.9)*0.012*(1+storm*4);
+  function pt(bx,by,depth){
+    const sw=swayA*(depth+1);
+    const x=bx*Math.cos(sw)-by*Math.sin(sw), y=bx*Math.sin(sw)+by*Math.cos(sw);
+    return {x:cx2+x*SC, y:baseY-y*SC};
+  }
+  /* leaf color by season */
+  let leaf=[96,150,72];
+  if(se<0.14)leaf=mixc([230,178,196],[120,160,86],smooth(0.02,0.14,se));
+  else if(se>0.5&&se<0.74)leaf=mixc([96,150,72],[206,128,44],smooth(0.5,0.6,se));
+  const leafAlpha=se>=0.74?smooth(0.95,0.78,se)*0.0+ (se>0.93?smooth(0.93,1.0,se)*0.25:0):1;
+  /* branches */
+  for(const b of branches){
+    if(yr<b.birth)continue;
+    const grow2=smooth(b.birth,b.birth+9,yr);
+    const p0=pt(b.x0,b.y0,b.depth);
+    const p1raw={x:lerp(b.x0,b.x1,grow2),y:lerp(b.y0,b.y1,grow2)};
+    const p1=pt(p1raw.x,p1raw.y,b.depth);
+    const scarHit=b.scar&&yr>=SCAR_YR;
+    const heal=smooth(60,84,yr);
+    let wood=mixc([78,58,44],[40,34,30],1-day);
+    if(scarHit)wood=mixc([30,26,26],wood,heal*0.8);
+    g.strokeStyle=css(wood);
+    g.lineWidth=Math.max(1,b.thick*SC*(0.5+0.5*Math.min(1,(yr-b.birth)/40)));
+    g.lineCap='round';
+    g.beginPath();g.moveTo(p0.x,p0.y);g.lineTo(p1.x,p1.y);g.stroke();
+  }
+  /* leaves at tips */
+  if(leafAlpha>0.02){
+    for(const b of leafTips){
+      if(yr<b.birth+3)continue;
+      const grow2=smooth(b.birth+3,b.birth+12,yr);
+      const scarHit=b.scar&&yr>=SCAR_YR;
+      const heal=smooth(58,82,yr);
+      const keep=scarHit?heal:1;
+      if(keep<=0.05)continue;
+      const p1=pt(b.x1,b.y1,b.depth);
+      const r2=SC*0.052*grow2*(0.7+0.3*Math.sin(b.x1*30));
+      g.fillStyle=css(leaf,(0.5+0.2*Math.sin(b.y1*20))*leafAlpha*keep);
+      g.beginPath();g.arc(p1.x,p1.y,r2,0,7);g.fill();
+      g.fillStyle=css(mixc(leaf,[255,255,255],0.15),0.3*leafAlpha*keep);
+      g.beginPath();g.arc(p1.x-r2*0.25,p1.y-r2*0.3,r2*0.55,0,7);g.fill();
+    }
+  }
+  /* snow on bare branches in deep winter */
+  if(se>=0.78&&yr>8){
+    g.strokeStyle='rgba(238,242,248,0.5)';
+    for(const b of branches){
+      if(yr<b.birth+4||b.depth<1)continue;
+      const p0=pt(b.x0,b.y0,b.depth),p1=pt(b.x1,b.y1,b.depth);
+      g.lineWidth=Math.max(1,b.thick*SC*0.22);
+      g.beginPath();g.moveTo(p0.x,p0.y-2);g.lineTo(p1.x,p1.y-2);g.stroke();
+    }
+  }
+  /* the nest */
+  if(yr>=12){
+    const ap=smooth(12,14,yr);
+    const p=pt(nestBranch.x1*0.96,nestBranch.y1*0.96,nestBranch.depth);
+    g.fillStyle='rgba(96,72,46,'+0.95*ap+')';
+    g.beginPath();g.ellipse(p.x,p.y,SC*0.022,SC*0.013,0,0,7);g.fill();
+    g.fillStyle='rgba(60,44,30,'+0.9*ap+')';
+    g.beginPath();g.ellipse(p.x,p.y-SC*0.004,SC*0.014,SC*0.007,0,0,7);g.fill();
+    // a bird visits in fair seasons
+    if(se<0.5&&Math.sin(w*0.5)>0.2){
+      const ba=w*1.3;
+      const bx=p.x+Math.cos(ba)*SC*0.1,by=p.y-SC*0.06+Math.sin(ba*1.7)*SC*0.03;
+      g.strokeStyle='rgba(40,38,40,0.85)';g.lineWidth=Math.max(1,SC*0.004);
+      const flap=Math.sin(w*10)*SC*0.008;
+      g.beginPath();g.moveTo(bx-SC*0.012,by+flap);g.quadraticCurveTo(bx,by-SC*0.008,bx,by);
+      g.quadraticCurveTo(bx,by-SC*0.008,bx+SC*0.012,by+flap);g.stroke();
+    }
+  }
+  /* the swing */
+  if(yr>=25){
+    const ap=smooth(25,27,yr);
+    const anchor=pt(swingBranch.x1*0.8,swingBranch.y1*0.8,swingBranch.depth);
+    const L=SC*0.30;
+    const swing=Math.sin(w*0.85)*0.18*(0.4+0.6*Math.sin(w*0.13))+swayA*2;
+    const bx=anchor.x+Math.sin(swing)*L, by=anchor.y+Math.cos(swing)*L;
+    g.strokeStyle='rgba(150,134,108,'+0.9*ap+')';g.lineWidth=Math.max(1,SC*0.004);
+    g.beginPath();g.moveTo(anchor.x-SC*0.014,anchor.y);g.lineTo(bx-SC*0.014,by);g.stroke();
+    g.beginPath();g.moveTo(anchor.x+SC*0.014,anchor.y);g.lineTo(bx+SC*0.014,by);g.stroke();
+    g.fillStyle='rgba(122,92,62,'+ap+')';
+    g.save();g.translate(bx,by);g.rotate(swing*0.6);
+    g.fillRect(-SC*0.03,0,SC*0.06,SC*0.009);g.restore();
+  }
+  /* the owl */
+  if(yr>=68){
+    const ap=smooth(68,70,yr);
+    const p=pt(0.01,0.16,0);
+    g.fillStyle='rgba(28,22,20,'+0.9*ap+')';
+    g.beginPath();g.ellipse(p.x,p.y,SC*0.020,SC*0.027,0,0,7);g.fill();
+    if(day<0.45){
+      const blink=Math.sin(w*0.7)>-0.92?1:0.1;
+      g.fillStyle='rgba(255,196,90,'+0.9*ap*blink*(1-day)+')';
+      g.beginPath();g.arc(p.x-SC*0.006,p.y-SC*0.004,SC*0.0035,0,7);g.fill();
+      g.beginPath();g.arc(p.x+SC*0.006,p.y-SC*0.004,SC*0.0035,0,7);g.fill();
+    }
+  }
+  /* lightning bolt at the moment */
+  if(flash){
+    g.strokeStyle='rgba(250,252,255,0.95)';g.lineWidth=Math.max(2,W*0.004);
+    g.beginPath();
+    let lx=cx2+SC*0.1,ly=0;
+    g.moveTo(lx,ly);
+    for(let k=0;k<7;k++){lx+=(Math.random()-0.5)*W*0.05;ly+=(baseY-SC*0.5)/7;g.lineTo(lx,ly);}
+    g.lineTo(cx2+SC*0.05,baseY-SC*0.55);
+    g.stroke();
+  }
+  /* petals / leaves / snow falling */
+  for(const p of petals){
+    if(p.mode==='blossom')g.fillStyle='rgba(232,182,200,0.9)';
+    else if(p.mode==='fall')g.fillStyle='rgba(206,128,44,0.9)';
+    else g.fillStyle='rgba(240,244,250,0.9)';
+    if(p.mode==='snow'){g.beginPath();g.arc(p.x*W,p.y*H,1.7,0,7);g.fill();}
+    else{g.save();g.translate(p.x*W,p.y*H);g.rotate(p.y*24);g.fillRect(-2.4,-1.2,4.8,2.4);g.restore();}
+  }
+  /* ---------- ring inset (dendrochronology corner) ---------- */
+  const rx=portrait?W*0.80:W*0.86, ry=portrait?H*0.115:H*0.16, rw=Math.min(W,H)*0.105;
+  g.fillStyle='rgba(8,10,8,0.66)';
+  g.beginPath();g.arc(rx,ry,rw*1.18,0,7);g.fill();
+  g.fillStyle='#caa87a';
+  g.beginPath();g.arc(rx,ry,rw,0,7);g.fill();
+  const rings=Math.floor(yr);
+  for(let k=1;k<=rings;k++){
+    const rr2=rw*(k/100);
+    if(rr2>rw)break;
+    g.strokeStyle=k===SCAR_YR?'rgba(40,26,18,0.9)':'rgba(120,88,52,'+(k%10===0?0.55:0.28)+')';
+    g.lineWidth=k===SCAR_YR?2:1;
+    g.beginPath();g.arc(rx,ry,rr2,0,7);g.stroke();
+  }
+  g.fillStyle='rgba(232,228,214,0.92)';
+  g.textAlign='center';
+  g.font='600 '+Math.round(Math.min(W,H)*0.024)+'px "Cormorant Garamond", Georgia, serif';
+  g.fillText('YEAR '+Math.min(100,Math.floor(yr)),rx,ry+rw*1.18+Math.min(W,H)*0.028);
+  /* milestone cards */
+  if(LABELS){
+    let m=null;for(const mm of MILES)if(yr>=mm[0])m=mm;
+    if(m){
+      const since=yr-m[0];
+      const a=smooth(0.2,1.6,since)*(1-smooth(8.4,10.4,since));
+      if(a>0.01){
+        g.globalAlpha=a;g.textAlign='center';
+        g.fillStyle='rgba(244,240,228,0.96)';
+        g.font='italic 600 '+Math.round(Math.min(W,H)*0.046)+'px "Cormorant Garamond", Georgia, serif';
+        g.fillText(m[1],W/2,H*0.875);
+        g.fillStyle='rgba(186,192,178,0.92)';
+        g.font='300 '+Math.round(Math.min(W,H)*0.019)+'px Inter';
+        g.fillText(m[2],W/2,H*0.908);
+        g.globalAlpha=1;
+      }
+    }
+  }
+}
+
+/* ============================================================
+   UI + MAIN LOOP
+   ============================================================ */
+const hud=document.getElementById('hud');
+let cursorTimer=null;
+addEventListener('mousemove',()=>{
+  document.body.classList.remove('nocursor');
+  clearTimeout(cursorTimer);
+  cursorTimer=setTimeout(()=>{if(started)document.body.classList.add('nocursor');},2400);
+});
+function start(){
+  if(started)return;
+  started=true;
+  try{initAudio();if(ac.state==='suspended')ac.resume();}catch(err){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{ if(e.key.toLowerCase()==='h')hud.classList.toggle('ghost'); });
+window.__start=start;
+if(PARAMS.get('hud')==='0')hud.style.display='none';
+if(PARAMS.get('autostart')==='1')setTimeout(start,150);
+
+let last=performance.now(),elapsed=0,chirpT=2,creakT=3,hootT=4,lastDecade=-1,cracked=false;
+for(let i=0;i<150;i++)stepParticles(1/30,T0+i/30);
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000;last=now;
+  if(dt>0.05)dt=0.05;
+  elapsed+=dt;
+  const w=elapsed+T0;
+  const yr=yearOf(w),se=seasonOf(w);
+  stepParticles(dt,w);
+  if(ac&&started){
+    const scarT=SCAR_YR/YPS;
+    const storm=smooth(scarT-1.6,scarT-0.6,w)*(1-smooth(scarT+1.2,scarT+2.6,w));
+    aud.windG.gain.value=0.04+(se>=0.76?0.03:0)+storm*0.1+0.012*Math.sin(w*0.5);
+    aud.windF.frequency.value=460+(se>=0.76?260:0)+storm*500;
+    if(!cracked&&w>scarT){cracked=true;thunderCrack();}
+    chirpT-=dt;
+    if(chirpT<=0&&yr>12&&se<0.5){if(Math.random()<0.8)chirp();chirpT=0.6+Math.random()*2;}
+    creakT-=dt;
+    if(creakT<=0&&yr>25){creak();creakT=3.5+Math.random()*3;}
+    hootT-=dt;
+    if(hootT<=0&&yr>68&&Math.sin(w*0.07)<0.1){hoot();hootT=7+Math.random()*9;}
+    const dec=Math.floor(yr/10);
+    if(dec!==lastDecade&&yr<=100){lastDecade=dec;decadeNote(dec);}
+  }
+  draw(w,dt);
+}
+animate();
+window.__READY__=true;
+</script>
+</body>
+</html>

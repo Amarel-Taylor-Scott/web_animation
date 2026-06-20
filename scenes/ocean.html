@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Open Sea</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#e8ecff; --dim:#8a93b8; --gold:#ffc46b; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#071018}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(8,14,26,.35), rgba(3,6,12,.75) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(40px,7.5vw,96px);letter-spacing:.34em;text-indent:.34em;
+    background:linear-gradient(180deg,#fff 20%,#ffc46b 60%,#b07a2e);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(255,196,107,.22));
+  }
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:var(--dim);letter-spacing:.12em}
+  #boot .start{margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:var(--gold);animation:pulse 2.4s ease-in-out infinite}
+  #boot .tips{font-size:11px;letter-spacing:.18em;color:#5a6184}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #np{position:absolute;top:26px;left:30px;font-size:11px;letter-spacing:.3em;color:var(--dim);text-transform:uppercase}
+  #np b{display:block;margin-top:7px;font-family:'Cormorant Garamond',serif;font-weight:600;font-style:italic;
+    font-size:21px;letter-spacing:.06em;color:var(--ink);text-transform:none}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5a6184;white-space:nowrap}
+  #keys span{color:var(--dim)}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center, transparent 55%, rgba(0,0,8,.55) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+
+<div id="hud" class="ghost">
+  <div id="np">Now sailing<b id="npName">Golden Hour</b></div>
+  <div id="keys"><span>1·2·3</span>&nbsp;golden / calm / storm&nbsp;&nbsp;·&nbsp;&nbsp;<span>C</span>&nbsp;camera&nbsp;&nbsp;·&nbsp;&nbsp;<span>H</span>&nbsp;hide</div>
+</div>
+
+<div id="boot">
+  <h1>THE&nbsp;OPEN&nbsp;SEA</h1>
+  <div class="sub">six waves of mathematics, breathing — no two seconds alike</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+  <div class="tips">FULLSCREEN F11 · UI HIDES ITSELF · PRESS H TO RECALL IT</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+if(typeof THREE==='undefined'){
+  document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+}
+</script>
+<script>
+/* HARNESS CONTRACT — ?autostart=1 ?seed=N ?hud=0 ?brand=TEXT
+   ?mood=golden|calm|storm   ?cam=auto|skim|high|sunline      */
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';   // offline frame-by-frame rendering via window.__tick(dt)
+(function(){
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;'+
+    "font-family:'Cormorant Garamond',serif;font-weight:600;"+
+    'font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;'+
+    'color:rgba(255,236,200,.6);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(255,196,107,.3)';
+  document.body.appendChild(b);
+})();
+</script>
+<script>
+function showFatal(title, msgHtml){
+  window.__FATAL__=title;
+  const boot=document.getElementById('boot'); if(boot) boot.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;'+
+    'align-items:center;justify-content:center;gap:18px;text-align:center;padding:32px;'+
+    'background:#071018;color:#e8ecff;font-family:Inter,sans-serif';
+  d.innerHTML='<div style="font-family:\'Cormorant Garamond\',serif;font-weight:600;'+
+    'font-size:32px;letter-spacing:.24em;color:#ffc46b">THE OPEN SEA</div>'+
+    '<div style="font-size:13px;letter-spacing:.22em;color:#8a93b8">'+title+'</div>'+
+    '<div style="max-width:540px;line-height:1.9;font-size:13px;color:#aab2d4">'+msgHtml+'</div>';
+  document.body.appendChild(d);
+}
+function webglOK(){
+  try{ const c=document.createElement('canvas');
+    return !!(window.WebGLRenderingContext &&
+      (c.getContext('webgl2')||c.getContext('webgl')||c.getContext('experimental-webgl')));
+  }catch(e){ return false; }
+}
+if(typeof THREE==='undefined'){
+  showFatal('THE 3D ENGINE DID NOT LOAD',
+    'Keep this file inside its folder so <b style="color:#e8ecff">../vendor/three.r128.min.js</b> resolves, '+
+    'or restore the connection for the CDN fallback.');
+}else if(!webglOK()){
+  showFatal('THIS WINDOW HAS NO GPU ACCESS (WEBGL)',
+    'Open the file directly in desktop Chrome with hardware acceleration enabled (chrome://gpu).');
+}else{
+  main();
+}
+
+function main(){
+
+/* ============================================================
+   MOODS — one ocean, three different films
+   ============================================================ */
+const MOODS={
+  golden:{
+    label:'Golden Hour',
+    sunElev:7, sunAz:0,
+    zenith:'#16264e', horizon:'#ff9e5e', sunCol:'#ffd9a0', haze:'#e8a070',
+    deep:'#062338', shallow:'#0d5b66', foamAmt:1.0, ampScale:1.0, qScale:1.0,
+    audio:{wash:.6, hiss:.32, crashEvery:[6,11]}
+  },
+  calm:{
+    label:'Open Water · Noon',
+    sunElev:38, sunAz:-0.35,
+    zenith:'#1e54a8', horizon:'#bcd8f0', sunCol:'#fff4dc', haze:'#cfe2f2',
+    deep:'#083a5c', shallow:'#1278a0', foamAmt:0.45, ampScale:0.55, qScale:0.8,
+    audio:{wash:.42, hiss:.2, crashEvery:[9,16]}
+  },
+  storm:{
+    label:'The Forty Roaring',
+    sunElev:16, sunAz:0.25,
+    zenith:'#2e3742', horizon:'#8c97a2', sunCol:'#dde2e8', haze:'#94a0aa',
+    deep:'#091e26', shallow:'#16424c', foamAmt:1.85, ampScale:1.7, qScale:1.25,
+    audio:{wash:.85, hiss:.5, crashEvery:[3.5,7]}
+  }
+};
+let moodKey=PARAMS.get('mood')||'golden';
+if(!MOODS[moodKey]) moodKey='golden';
+
+/* six gerstner waves: two swells, two chop, two ripples */
+const WAVE_DEFS=[
+  {ang: 0.00, len:62, amp:1.30, q:0.62, spd:1.00},
+  {ang: 0.55, len:34, amp:0.72, q:0.55, spd:1.05},
+  {ang:-0.42, len:18, amp:0.34, q:0.48, spd:1.15},
+  {ang: 0.92, len:11, amp:0.18, q:0.42, spd:1.2},
+  {ang:-0.85, len: 6, amp:0.085,q:0.35, spd:1.3},
+  {ang: 0.30, len:3.4,amp:0.045,q:0.3,  spd:1.4},
+];
+
+/* ============================================================
+   AUDIO — the sea, synthesized: a deep wash, a spray hiss,
+   a sub swell, and breaking-wave crashes on a random clock
+   ============================================================ */
+let ac=null, master=null, started=false;
+const audioCtl={washGain:null, hissGain:null, crashTimer:3, crashRange:[6,11]};
+function noiseBuffer(brown){
+  const len=ac.sampleRate*2.5, buf=ac.createBuffer(1,len,ac.sampleRate);
+  const d=buf.getChannelData(0); let lastV=0;
+  for(let i=0;i<len;i++){
+    const w=Math.random()*2-1;
+    if(brown){ lastV=(lastV+0.02*w)/1.02; d[i]=lastV*3.5; } else d[i]=w;
+  }
+  return buf;
+}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-16; comp.ratio.value=3.5; comp.attack.value=0.01; comp.release.value=0.3;
+  comp.connect(ac.destination);
+  master=ac.createGain(); master.gain.value=0.9; master.connect(comp);
+  const t=ac.currentTime, m=MOODS[moodKey];
+
+  // deep wash — brown noise breathing through a lowpass
+  const wash=ac.createBufferSource(); wash.buffer=noiseBuffer(true); wash.loop=true;
+  const washLP=ac.createBiquadFilter(); washLP.type='lowpass'; washLP.frequency.value=340; washLP.Q.value=0.6;
+  audioCtl.washGain=ac.createGain(); audioCtl.washGain.gain.value=m.audio.wash;
+  wash.connect(washLP); washLP.connect(audioCtl.washGain); audioCtl.washGain.connect(master);
+  const lfo1=ac.createOscillator(); lfo1.frequency.value=0.055;
+  const lfo1G=ac.createGain(); lfo1G.gain.value=m.audio.wash*0.45;
+  lfo1.connect(lfo1G); lfo1G.connect(audioCtl.washGain.gain); lfo1.start(t);
+  wash.start(t);
+
+  // spray hiss — white noise through a slow-swelling bandpass
+  const hiss=ac.createBufferSource(); hiss.buffer=noiseBuffer(false); hiss.loop=true;
+  const hissBP=ac.createBiquadFilter(); hissBP.type='bandpass'; hissBP.frequency.value=1500; hissBP.Q.value=0.9;
+  audioCtl.hissGain=ac.createGain(); audioCtl.hissGain.gain.value=m.audio.hiss;
+  hiss.connect(hissBP); hissBP.connect(audioCtl.hissGain); audioCtl.hissGain.connect(master);
+  const lfo2=ac.createOscillator(); lfo2.frequency.value=0.042;
+  const lfo2G=ac.createGain(); lfo2G.gain.value=m.audio.hiss*0.55;
+  lfo2.connect(lfo2G); lfo2G.connect(audioCtl.hissGain.gain); lfo2.start(t+0.5);
+  hiss.start(t);
+
+  // sub swell
+  const sub=ac.createOscillator(); sub.type='sine'; sub.frequency.value=36;
+  const subG=ac.createGain(); subG.gain.value=0.05;
+  const lfo3=ac.createOscillator(); lfo3.frequency.value=0.07;
+  const lfo3G=ac.createGain(); lfo3G.gain.value=0.035;
+  lfo3.connect(lfo3G); lfo3G.connect(subG.gain);
+  sub.connect(subG); subG.connect(master); sub.start(t); lfo3.start(t);
+
+  audioCtl.crashRange=m.audio.crashEvery;
+}
+function crash(){
+  if(!ac) return;
+  const t=ac.currentTime, dur=2.8;
+  const src=ac.createBufferSource(); src.buffer=noiseBuffer(false);
+  const lp=ac.createBiquadFilter(); lp.type='lowpass';
+  lp.frequency.setValueAtTime(2400,t);
+  lp.frequency.exponentialRampToValueAtTime(280,t+dur);
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.3*MOODS[moodKey].foamAmt,t+0.35);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  const pan=ac.createStereoPanner(); pan.pan.value=(Math.random()*2-1)*0.7;
+  src.connect(lp); lp.connect(g); g.connect(pan); pan.connect(master);
+  src.start(t); src.stop(t+dur+0.1);
+}
+
+/* ============================================================
+   SCENE
+   ============================================================ */
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 2200);
+camera.position.set(0,3.2,0);
+
+const renderer=(function(){
+  const attempts=[
+    {antialias:true,  powerPreference:'high-performance'},
+    {antialias:false, powerPreference:'high-performance', failIfMajorPerformanceCaveat:false},
+    {antialias:false, failIfMajorPerformanceCaveat:false}
+  ];
+  for(const o of attempts){ try{ return new THREE.WebGLRenderer(Object.assign({preserveDrawingBuffer:FIXED},o)); }catch(e){} }
+  return null;
+})();
+if(!renderer){
+  showFatal('WEBGL CONTEXT COULD NOT BE CREATED',
+    'Enable hardware acceleration (chrome://gpu), or record through the project harness '+
+    'which enables a software GPU.');
+  return;
+}
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.05;
+renderer.outputEncoding=THREE.sRGBEncoding;
+document.body.appendChild(renderer.domElement);
+
+const _c=new THREE.Color();
+function col3(hex){ _c.set(hex); return new THREE.Vector3(_c.r,_c.g,_c.b); }
+function sunDirOf(m){
+  const el=m.sunElev*Math.PI/180, az=m.sunAz;
+  return new THREE.Vector3(Math.sin(az)*Math.cos(el), Math.sin(el), -Math.cos(az)*Math.cos(el)).normalize();
+}
+
+/* ---------- shared uniforms ---------- */
+const m0=MOODS[moodKey];
+const U={
+  uTime:{value:0},
+  uDrift:{value:new THREE.Vector2(0,0)},
+  uSunDir:{value:sunDirOf(m0)},
+  uSunCol:{value:col3(m0.sunCol)},
+  uZenith:{value:col3(m0.zenith)},
+  uHorizon:{value:col3(m0.horizon)},
+  uDeep:{value:col3(m0.deep)},
+  uShallow:{value:col3(m0.shallow)},
+  uHaze:{value:col3(m0.haze)},
+  uFoamAmt:{value:m0.foamAmt},
+  uAmpScale:{value:m0.ampScale},
+  uQScale:{value:m0.qScale},
+  uDir:{value:WAVE_DEFS.map(w=>new THREE.Vector2(Math.cos(w.ang),Math.sin(w.ang)))},
+  uAmp:{value:WAVE_DEFS.map(w=>w.amp)},
+  uK:{value:WAVE_DEFS.map(w=>2*Math.PI/w.len)},
+  uW:{value:WAVE_DEFS.map(w=>Math.sqrt(9.81*2*Math.PI/w.len)*w.spd)},
+  uQ:{value:WAVE_DEFS.map(w=>w.q)},
+};
+
+const WAVE_GLSL=`
+  uniform float uTime; uniform vec2 uDrift;
+  uniform vec2 uDir[6]; uniform float uAmp[6]; uniform float uK[6];
+  uniform float uW[6]; uniform float uQ[6];
+  uniform float uAmpScale; uniform float uQScale;
+  void gerstner(in vec2 xz, out vec3 disp, out vec3 nrm, out float crest){
+    vec2 p = xz + uDrift;
+    disp = vec3(0.0); float nx=0.0; float nz=0.0; float ny=0.0; crest=0.0;
+    for(int i=0;i<6;i++){
+      float A = uAmp[i]*uAmpScale;
+      float Q = uQ[i]*uQScale;
+      float f = uK[i]*dot(uDir[i],p) - uW[i]*uTime;
+      float S = sin(f), C = cos(f);
+      disp.x += Q*A*uDir[i].x*C;
+      disp.z += Q*A*uDir[i].y*C;
+      disp.y += A*S;
+      float WA = uK[i]*A;
+      nx += uDir[i].x*WA*C;
+      nz += uDir[i].y*WA*C;
+      ny += Q*WA*S;
+      crest += (S*0.5+0.5)*A;
+    }
+    nrm = normalize(vec3(-nx, 1.0-ny, -nz));
+    crest /= (1.55*uAmpScale);
+  }
+`;
+
+const SKY_GLSL=`
+  uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uZenith; uniform vec3 uHorizon;
+  vec3 skyColor(vec3 dir){
+    float y = clamp(dir.y, -0.12, 1.0);
+    float t = pow(clamp(y*1.45+0.08, 0.0, 1.0), 0.72);
+    vec3 col = mix(uHorizon, uZenith, t);
+    float d = max(dot(dir, uSunDir), 0.0);
+    col += uSunCol * (pow(d, 1500.0)*16.0 + pow(d, 80.0)*0.8 + pow(d, 8.0)*0.22);
+    return col;
+  }
+`;
+
+/* ---------- sky dome ---------- */
+{
+  const mat=new THREE.ShaderMaterial({
+    uniforms:U, side:THREE.BackSide, depthWrite:false, fog:false,
+    vertexShader:`
+      varying vec3 vDir;
+      void main(){ vDir=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: SKY_GLSL+`
+      varying vec3 vDir;
+      void main(){ gl_FragColor=vec4(skyColor(normalize(vDir)),1.0); }`
+  });
+  const dome=new THREE.Mesh(new THREE.SphereGeometry(1000,40,24),mat);
+  scene.add(dome);
+}
+
+/* ---------- the ocean ---------- */
+{
+  const geo=new THREE.PlaneGeometry(560,560,256,256);
+  geo.rotateX(-Math.PI/2);
+  const mat=new THREE.ShaderMaterial({
+    uniforms:U,
+    vertexShader: WAVE_GLSL+`
+      varying vec3 vWorld; varying vec3 vNrm; varying float vCrest;
+      void main(){
+        vec3 pos = position;
+        vec3 disp; vec3 nrm; float crest;
+        gerstner(pos.xz, disp, nrm, crest);
+        pos += disp;
+        vWorld = pos; vNrm = nrm; vCrest = crest;
+        gl_Position = projectionMatrix*modelViewMatrix*vec4(pos,1.0);
+      }`,
+    fragmentShader: SKY_GLSL+`
+      uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uHaze;
+      uniform float uFoamAmt; uniform float uTime2; uniform vec2 uDrift2;
+      varying vec3 vWorld; varying vec3 vNrm; varying float vCrest;
+      float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+      float vnoise(vec2 p){
+        vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+        return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+                   mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
+      }
+      void main(){
+        vec3 N = normalize(vNrm);
+        vec3 V = normalize(cameraPosition - vWorld);
+        vec3 L = uSunDir;
+        float ndv = max(dot(N,V), 0.0);
+        float fres = 0.022 + 0.978*pow(1.0-ndv, 5.0);
+
+        vec3 R = reflect(-V, N); R.y = abs(R.y);
+        vec3 sky = skyColor(normalize(R));
+
+        float depthMix = clamp(vCrest*0.85+0.15, 0.0, 1.0);
+        vec3 water = mix(uDeep, uShallow, pow(depthMix,1.6));
+        // light through the back of a crest
+        float sss = pow(max(dot(-V, L), 0.0), 3.0) * pow(depthMix,2.0) * 0.55;
+        water += uShallow * sss;
+
+        vec3 col = mix(water, sky, clamp(fres,0.0,1.0));
+
+        vec3 H = normalize(L+V);
+        float spec = pow(max(dot(N,H),0.0), 360.0)*2.6 + pow(max(dot(N,H),0.0), 36.0)*0.14;
+        col += uSunCol * spec;
+
+        // foam: crests + steep faces, broken up by drifting noise
+        vec2 fuv = (vWorld.xz + uDrift2)*0.55;
+        float streak = vnoise(fuv + uTime2*0.18) * 0.6 + vnoise(fuv*3.1 - uTime2*0.13)*0.4;
+        float foamCrest = smoothstep(0.62, 0.92, vCrest) * smoothstep(0.35, 0.75, streak);
+        float foamSteep = smoothstep(0.86, 0.62, N.y) * smoothstep(0.3, 0.7, streak);
+        float foam = clamp((foamCrest*1.1 + foamSteep*0.9) * uFoamAmt, 0.0, 1.0);
+        col = mix(col, vec3(0.92,0.95,0.97), foam*0.85);
+
+        // horizon haze
+        float dist = length(cameraPosition - vWorld);
+        col = mix(col, uHaze, smoothstep(90.0, 420.0, dist));
+        gl_FragColor = vec4(col, 1.0);
+      }`
+  });
+  U.uTime2={value:0}; U.uDrift2={value:U.uDrift.value};
+  mat.uniforms.uTime2=U.uTime2; mat.uniforms.uDrift2=U.uDrift2;
+  scene.add(new THREE.Mesh(geo,mat));
+}
+
+/* ---------- drifting spray ---------- */
+let spray;
+{
+  const n=500, pos=new Float32Array(n*3), seedv=new Float32Array(n);
+  for(let i=0;i<n;i++){
+    pos[i*3]=(Math.random()-0.5)*180;
+    pos[i*3+1]=0.5+Math.random()*5;
+    pos[i*3+2]=-Math.random()*180;
+    seedv[i]=Math.random()*Math.PI*2;
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  const sprayTex=(()=>{ // soft round mote, not a hard square
+    const c=document.createElement('canvas'); c.width=c.height=64;
+    const ctx=c.getContext('2d');
+    const grd=ctx.createRadialGradient(32,32,0,32,32,32);
+    grd.addColorStop(0,'rgba(255,255,255,0.9)');
+    grd.addColorStop(0.4,'rgba(255,255,255,0.28)');
+    grd.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle=grd; ctx.fillRect(0,0,64,64);
+    return new THREE.CanvasTexture(c);
+  })();
+  spray=new THREE.Points(g,new THREE.PointsMaterial({color:0xdfe8ee,size:0.9,sizeAttenuation:true,map:sprayTex,
+    transparent:true,opacity:0.22,blending:THREE.AdditiveBlending,depthWrite:false}));
+  spray.userData={pos,seedv,n};
+  scene.add(spray);
+}
+
+/* ---------- distant birds (golden & calm only) ---------- */
+const birds=[];
+{
+  const c=document.createElement('canvas'); c.width=64; c.height=32;
+  const g=c.getContext('2d');
+  g.strokeStyle='rgba(20,24,30,0.9)'; g.lineWidth=3; g.lineCap='round';
+  g.beginPath(); g.moveTo(6,22); g.quadraticCurveTo(20,8,32,20); g.quadraticCurveTo(44,8,58,22); g.stroke();
+  const tex=new THREE.CanvasTexture(c);
+  for(let i=0;i<5;i++){
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,opacity:0.85,fog:false}));
+    sp.scale.set(3.4,1.7,1);
+    sp.userData={ph:Math.random()*Math.PI*2, r:120+Math.random()*120, h:26+Math.random()*30, sp:0.014+Math.random()*0.01};
+    birds.push(sp); scene.add(sp);
+  }
+}
+
+/* ============================================================
+   MOOD SWITCHING
+   ============================================================ */
+const npName=document.getElementById('npName');
+function applyMood(key){
+  moodKey=key;
+  const m=MOODS[key];
+  U.uSunDir.value.copy(sunDirOf(m));
+  U.uSunCol.value.copy(col3(m.sunCol));
+  U.uZenith.value.copy(col3(m.zenith));
+  U.uHorizon.value.copy(col3(m.horizon));
+  U.uDeep.value.copy(col3(m.deep));
+  U.uShallow.value.copy(col3(m.shallow));
+  U.uHaze.value.copy(col3(m.haze));
+  U.uFoamAmt.value=m.foamAmt;
+  U.uAmpScale.value=m.ampScale;
+  U.uQScale.value=m.qScale;
+  npName.textContent=m.label;
+  for(const b of birds) b.visible=(key!=='storm');
+  spray.material.opacity=key==='storm'?0.5:key==='calm'?0.18:0.32;
+  if(ac&&audioCtl.washGain){
+    audioCtl.washGain.gain.value=m.audio.wash;
+    audioCtl.hissGain.gain.value=m.audio.hiss;
+    audioCtl.crashRange=m.audio.crashEvery;
+  }
+}
+applyMood(moodKey);
+
+/* ============================================================
+   CAMERA — skim the surface · ride high · stare down the sun line
+   ============================================================ */
+const director={
+  mode:(PARAMS.get('cam')||'auto').toUpperCase(), // AUTO | SKIM | HIGH | SUNLINE
+  shot:'skim', t:0, dur:12, idx:0,
+  pos:new THREE.Vector3(0,3.2,0), look:new THREE.Vector3(0,2.2,-40)
+};
+if(!['AUTO','SKIM','HIGH','SUNLINE'].includes(director.mode)) director.mode='AUTO';
+const SHOTS=[['skim',13],['sunline',9],['high',11],['skim',10]];
+const _dp=new THREE.Vector3(), _dl=new THREE.Vector3();
+function updateDirector(dt, elapsed){
+  const d=director;
+  if(d.mode==='AUTO'){
+    d.t+=dt;
+    if(d.t>d.dur){ d.idx=(d.idx+1)%SHOTS.length; d.t=0; d.shot=SHOTS[d.idx][0]; d.dur=SHOTS[d.idx][1]; }
+  }else d.shot=d.mode.toLowerCase();
+  const m=MOODS[moodKey];
+  const bobAmp=m.ampScale;
+  let lam=1.1;
+  if(d.shot==='skim'){
+    _dp.set(Math.sin(elapsed*0.05)*8, 2.6+Math.sin(elapsed*0.5)*0.35*bobAmp, 0);
+    _dl.set(Math.sin(elapsed*0.05)*8+Math.sin(elapsed*0.11)*14, 1.6, -55);
+  }else if(d.shot==='high'){
+    _dp.set(Math.sin(elapsed*0.04)*16, 15+Math.sin(elapsed*0.3)*0.8, 8);
+    _dl.set(0, 0, -70); lam=0.9;
+  }else{ // sunline — look straight down the glitter path
+    const sd=U.uSunDir.value;
+    _dp.set(0, 3.4+Math.sin(elapsed*0.45)*0.3*bobAmp, 0);
+    _dl.set(sd.x*80, 2.0, sd.z*80);
+    lam=1.4;
+  }
+  const kp=1-Math.exp(-lam*dt), kl=1-Math.exp(-lam*1.4*dt);
+  d.pos.lerp(_dp,kp); d.look.lerp(_dl,kl);
+  camera.position.copy(d.pos);
+  camera.lookAt(d.look);
+  // a touch of dutch roll in heavy seas
+  camera.rotation.z+=Math.sin(elapsed*0.4)*0.012*bobAmp;
+}
+
+/* ============================================================
+   UI
+   ============================================================ */
+const hud=document.getElementById('hud');
+let cursorTimer=null;
+addEventListener('mousemove',()=>{
+  document.body.classList.remove('nocursor');
+  clearTimeout(cursorTimer);
+  cursorTimer=setTimeout(()=>{ if(started) document.body.classList.add('nocursor'); },2400);
+});
+function start(){
+  if(started) return;
+  started=true;
+  try{ initAudio(); if(ac.state==='suspended') ac.resume(); }catch(e){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h') hud.classList.toggle('ghost');
+  else if(k==='1') applyMood('golden');
+  else if(k==='2') applyMood('calm');
+  else if(k==='3') applyMood('storm');
+  else if(k==='c'){
+    const order=['AUTO','SKIM','HIGH','SUNLINE'];
+    director.mode=order[(order.indexOf(director.mode)+1)%order.length];
+  }
+});
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+/* ---------- harness hooks ---------- */
+window.__start=start;
+if(PARAMS.get('hud')==='0') hud.style.display='none';
+if(PARAMS.get('autostart')==='1') setTimeout(start,150);
+
+/* ============================================================
+   MAIN LOOP
+   ============================================================ */
+let last=performance.now(), elapsed=0;
+function frame(dt){
+
+  U.uTime.value=elapsed;
+  U.uTime2.value=elapsed;
+  // the sea drifts past — reads as slow headway under sail
+  U.uDrift.value.x+=dt*0.9;
+  U.uDrift.value.y-=dt*1.6;
+
+  // spray drifts with the wind, recycling
+  {
+    const {pos,seedv,n}=spray.userData;
+    for(let i=0;i<n;i++){
+      pos[i*3]+=dt*2.2; pos[i*3+2]+=dt*3.4;
+      pos[i*3+1]=0.8+Math.sin(elapsed*0.7+seedv[i])*0.5+Math.sin(elapsed*0.23+seedv[i]*2.0)*2.2;
+      if(pos[i*3]>90) pos[i*3]=-90;
+      if(pos[i*3+2]>20) pos[i*3+2]=-170;
+    }
+    spray.geometry.attributes.position.needsUpdate=true;
+  }
+  // birds circle far off
+  for(const b of birds){
+    const u=b.userData; u.ph+=dt*u.sp;
+    b.position.set(Math.cos(u.ph)*u.r, u.h+Math.sin(elapsed*0.6+u.r)*1.5, -60+Math.sin(u.ph)*u.r*0.8);
+    b.material.rotation=Math.sin(elapsed*6+u.r)*0.18; // wing flap
+  }
+
+  // breaking-wave crashes on a random clock
+  if(ac&&started){
+    audioCtl.crashTimer-=dt;
+    if(audioCtl.crashTimer<=0){
+      crash();
+      const [a,b]=audioCtl.crashRange;
+      audioCtl.crashTimer=a+Math.random()*(b-a);
+    }
+  }
+
+  updateDirector(dt, elapsed);
+  renderer.render(scene,camera);
+}
+window.__tick=(dt)=>{elapsed+=dt;frame(dt)};
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000; last=now;
+  if(dt>0.05) dt=0.05;
+  elapsed+=dt;
+  frame(dt);
+}
+if(!FIXED)animate();
+window.__READY__=true;
+} /* end main() */
+</script>
+</body>
+</html>

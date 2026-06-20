@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cloudsea — Volumetric Flythrough</title>
+<!-- ============================================================
+  CLOUDSEA — a volumetric cloud flythrough raymarched from a 3D
+  FBM density field: Beer-Lambert transmittance, a short sun-march
+  for self-shadowing, Henyey-Greenstein forward scattering, powder
+  darkening, and in-cloud lightning that lights the volume from
+  inside. The camera flies forever; every frame is computed.
+
+  Params: ?autostart=1 ?seed=N ?hud=0 ?brand=TEXT
+          ?mode=sunset|dawn|storm|night|canyon
+          ?cam=forward|low|high|bank
+          ?speed=1 ?quality=1
+  Live keys: 1-5 mood · C camera · H HUD
+   ============================================================ -->
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#06070d}
+  body{font-family:Inter,system-ui,Segoe UI,sans-serif;color:#eaf2ff}
+  canvas{display:block;width:100vw;height:100vh}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;background:radial-gradient(circle at 50% 38%,rgba(64,44,40,.5),rgba(5,6,11,.94) 75%);transition:opacity 1s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-size:clamp(38px,7.4vw,96px);line-height:.94;font-weight:950;text-transform:uppercase;letter-spacing:.14em;text-indent:.14em;background:linear-gradient(180deg,#fff,#ffb98a 46%,#8a4a2a);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 30px rgba(255,185,138,.3))}
+  #boot .sub{max-width:720px;color:#b8a89c;font-size:clamp(13px,1.7vw,19px);letter-spacing:.07em;line-height:1.55}
+  #boot .start{margin-top:12px;color:#ffd2b0;font-size:12px;letter-spacing:.34em;text-indent:.34em;animation:pulse 2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.4}50%{opacity:1}}
+  #hud{position:fixed;left:18px;right:18px;top:18px;z-index:20;display:flex;justify-content:space-between;gap:14px;pointer-events:none;transition:opacity .9s ease}
+  #hud.ghost{opacity:0}
+  .panel{border:1px solid rgba(255,255,255,.13);background:rgba(6,6,11,.55);backdrop-filter:blur(12px);padding:12px 14px;box-shadow:0 18px 60px rgba(0,0,0,.4)}
+  .k{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#a4907f}
+  .v{margin-top:5px;font-size:17px;font-weight:900;letter-spacing:.05em}
+  #keys{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:20;color:#8a7d70;font-size:10px;letter-spacing:.2em;white-space:nowrap;pointer-events:none}
+  #keys span{color:#ffe5cf}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,3,.55) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div class="panel"><div class="k">volumetric march</div><div class="v" id="title">SUNSET</div></div>
+  <div class="panel"><div class="k">renderer</div><div class="v" id="metric">—</div></div>
+</div>
+<div id="keys"><span>1-5</span> mood&nbsp;&nbsp;|&nbsp;&nbsp;<span>C</span> camera&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span> HUD</div>
+<div id="boot">
+  <h1>CLOUDSEA</h1>
+  <div class="sub">Flying through procedural volumetric clouds — density, light and shadow integrated live from a 3D noise field. No footage, no skybox, just math.</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+<canvas id="c"></canvas>
+
+<script>
+const PARAMS=new URLSearchParams(location.search);
+const MODES=['sunset','dawn','storm','night','canyon'];
+const CAMS=['forward','low','high','bank'];
+let mode=MODES.includes(PARAMS.get('mode'))?PARAMS.get('mode'):'sunset';
+let camMode=CAMS.includes(PARAMS.get('cam'))?PARAMS.get('cam'):'forward';
+let speed=+(PARAMS.get('speed')||1)||1;
+let quality=Math.max(.4,Math.min(2,+(PARAMS.get('quality')||1)||1));
+let seed=(parseInt(PARAMS.get('seed')||'1',10)||1)>>>0;
+const FIXED=PARAMS.get('fixedstep')==='1';
+const T0=11.4;
+function setText(id,s){const e=document.getElementById(id);if(e)e.textContent=s}
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:34px;left:50%;transform:translateX(-50%);z-index:15;'+
+    'font-family:Georgia,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;'+
+    'text-indent:.3em;color:rgba(255,210,176,.6);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(255,210,176,.3)';
+  document.body.appendChild(b);
+})();
+
+const cv=document.getElementById('c');
+const GLATTR={antialias:false,preserveDrawingBuffer:FIXED};
+let gl=cv.getContext('webgl2',GLATTR);
+const isGL2=!!gl;
+if(!gl)gl=cv.getContext('webgl',GLATTR)||cv.getContext('experimental-webgl',GLATTR);
+function fatal(title,msg){
+  window.__FATAL__=title;window.__READY__=true;
+  const b=document.getElementById('boot');
+  b.querySelector('h1').textContent='NO RENDERER';
+  b.querySelector('.sub').textContent=msg;
+  b.querySelector('.start').textContent=title;
+  throw new Error(title);
+}
+if(!gl)fatal('WEBGL unavailable','This volumetric scene needs a WebGL canvas. Use desktop Chrome with hardware acceleration, or record through record_scene.py (software GPU).');
+
+const VSTEPS=quality>=1.3?64:44;
+let iscale=FIXED?Math.min(.9,.58*quality):Math.min(.8,.26*quality);
+
+const VS='attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
+const FS=`precision highp float;
+#define VSTEPS ${VSTEPS}
+uniform vec2 r;uniform float t,md,sd,camf;
+float h31(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7))+sd*.37)*43758.5453);}
+float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233))+sd*.51)*43758.5453);}
+float n3(vec3 p){
+  vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  float a=mix(h31(i),h31(i+vec3(1,0,0)),f.x);
+  float b=mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x);
+  float c=mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x);
+  float d=mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x);
+  return mix(mix(a,b,f.y),mix(c,d,f.y),f.z);
+}
+float fbm(vec3 p){return n3(p)*.55+n3(p*2.13)*.28+n3(p*4.41)*.17;}
+float fbmL(vec3 p){return n3(p)*.65+n3(p*2.13)*.35;}
+float density(vec3 p,float lite){
+  float h=(p.y-1.1)/3.3;
+  if(h<0.||h>1.)return 0.;
+  float prof=smoothstep(0.,.28,h)*smoothstep(1.,.55,h);   // cumulus bell profile
+  vec3 q=p*vec3(.13,.17,.13)+vec3(0.,0.,t*.012)+vec3(sd*.13);
+  float base=lite>.5?fbmL(q):fbm(q);
+  if(lite<.5)base+=n3(q*8.7)*.09-.045;                    // crisp edge detail
+  float th=(md==2.||md==4.)?.3:.37;
+  float d=smoothstep(th,th+.2,base*prof*1.5);
+  if(md==4.){
+    float canyon=smoothstep(1.2,4.6,abs(p.x+sin(p.z*.06)*3.5));
+    d*=canyon;
+  }
+  return d*1.35;
+}
+vec3 sunDir(){
+  if(md==0.)return normalize(vec3(.3,.16,.6));
+  if(md==1.)return normalize(vec3(-.5,.24,.45));
+  if(md==3.)return normalize(vec3(.2,.5,.4));
+  return normalize(vec3(.25,.42,.5));
+}
+void skyCols(out vec3 zen,out vec3 hor,out vec3 sunc){
+  if(md==0.){zen=vec3(.16,.2,.42);hor=vec3(1.,.42,.18);sunc=vec3(1.,.62,.3);}
+  else if(md==1.){zen=vec3(.3,.42,.62);hor=vec3(1.,.72,.5);sunc=vec3(1.,.85,.6);}
+  else if(md==2.){zen=vec3(.16,.19,.24);hor=vec3(.42,.46,.5);sunc=vec3(.8,.82,.85);}
+  else if(md==3.){zen=vec3(.012,.018,.05);hor=vec3(.05,.08,.16);sunc=vec3(.7,.8,1.);}
+  else{zen=vec3(.2,.3,.55);hor=vec3(.95,.62,.4);sunc=vec3(1.,.75,.45);}
+}
+vec3 flashPos(float fi){
+  return vec3((h21(vec2(fi,1.))-.5)*26.,1.8+h21(vec2(fi,7.))*2.,(h21(vec2(fi,3.)))*38.+t*2.6-10.);
+}
+void main(){
+  vec2 uv=(gl_FragCoord.xy*2.-r)/r.y;
+  vec3 zen,hor,sunc;skyCols(zen,hor,sunc);
+  vec3 sd2=sunDir();
+  float fz=t*2.6;
+  vec3 ro=vec3(sin(t*.1)*2.,5.5,fz);             // cruise above the deck, look across the tops
+  float pitch=-.1;
+  if(camf==1.){ro.y=4.55;pitch=-.03;}            // low: skim through the cloud tops
+  if(camf==2.){ro.y=7.3;pitch=-.27;}
+  if(md==4.){ro.y=2.7;pitch=.04;ro.x=-sin(fz*.06)*3.5+sin(t*.3)*.7;}  // canyon: track the corridor centerline
+  float roll=camf==3.?sin(t*.22)*.3:sin(t*.13)*.05;
+  vec3 fw=normalize(vec3(sin(t*.07)*.22,pitch,1.));
+  vec3 ri=normalize(cross(fw,vec3(0,1,0)));
+  vec3 up=cross(ri,fw);
+  vec3 rdir=normalize(ri*(uv.x*cos(roll)-uv.y*sin(roll))+up*(uv.x*sin(roll)+uv.y*cos(roll))+fw*1.32);
+  float sky=pow(max(rdir.y,0.),.5);
+  vec3 bg=mix(hor,zen,sky);
+  float sunAmt=pow(max(dot(rdir,sd2),0.),md==3.?40.:340.);
+  bg+=sunc*sunAmt*(md==2.?1.:md==3.?.6:4.);
+  bg+=sunc*pow(max(dot(rdir,sd2),0.),5.)*.18;
+  if(md==3.){
+    vec2 sp=vec2(atan(rdir.z,rdir.x)*26.,asin(clamp(rdir.y,-1.,1.))*52.);
+    float st=step(.94,h21(floor(sp)));
+    bg+=vec3(1.)*st*smoothstep(.16,.0,length(fract(sp)-.5))*.7*max(rdir.y,0.);
+  }
+  float fcycle=floor(t*.42),fphase=fract(t*.42);
+  float flash=(md==2.||md==3.)?(step(.6,h21(vec2(fcycle,11.)))*exp(-fphase*9.)*(1.+.7*sin(fphase*60.))):0.;
+  vec3 fpos=flashPos(fcycle);
+  float jitter=h21(gl_FragCoord.xy)*.9;
+  vec3 col=vec3(0.);float tr=1.;
+  float dist=.05+jitter*.5;
+  for(int i=0;i<VSTEPS;i++){
+    if(tr<.045||dist>56.)break;
+    vec3 p=ro+rdir*dist;
+    float ds=mix(.3,1.6,smoothstep(0.,40.,dist));
+    float den=density(p,0.);
+    if(den>.012){
+      float lsh=0.,ld=.7;
+      for(int j=0;j<3;j++){lsh+=density(p+sd2*ld,1.)*.85;ld+=.9;}
+      float shadow=exp(-lsh*1.9);
+      float hg=.55+2.2*pow(max(dot(rdir,sd2),0.),3.);
+      float powder=1.-exp(-den*3.2);
+      vec3 amb=mix(hor,zen,.5)*(md==3.?.16:.34);
+      vec3 lit=sunc*shadow*hg*(md==3.?.25:1.18)+amb;
+      if(flash>0.){
+        float fd=length(p-fpos);
+        lit+=vec3(.75,.82,1.)*flash*6./(1.+fd*fd*.12);
+      }
+      vec3 src=lit*powder;
+      float absorb=den*ds*1.7;
+      col+=src*tr*(1.-exp(-absorb));
+      tr*=exp(-absorb);
+    }
+    dist+=ds;
+  }
+  col+=bg*tr;
+  if(flash>0.)col+=vec3(.7,.78,1.)*flash*.1;
+  col=1.-exp(-col*1.3);
+  col=pow(col,vec3(.4545));
+  gl_FragColor=vec4(col,1.);
+}`;
+const BLIT=`precision highp float;varying vec2 v;uniform sampler2D s;uniform vec2 r;uniform float t;
+float g(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233))+t*7.)*43758.5453);}
+void main(){
+  vec2 off=(v-.5)*.0014;
+  vec3 c=vec3(texture2D(s,v+off).r,texture2D(s,v).g,texture2D(s,v-off).b);
+  float vig=smoothstep(1.6,.5,length((v-.5)*vec2(r.x/r.y,1.)*2.));
+  c*=.4+.6*vig;
+  c+=(g(v*r)-.5)*.02;
+  gl_FragColor=vec4(c,1.);
+}`;
+function compile(vsrc,fsrc){
+  function sh(ty,src){const s=gl.createShader(ty);gl.shaderSource(s,src);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))fatal('SHADER ERROR',gl.getShaderInfoLog(s)||'compile failed');return s}
+  const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vsrc));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fsrc));
+  gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))fatal('PROGRAM ERROR',gl.getProgramInfoLog(p)||'link failed');
+  return p;
+}
+const prog=compile(VS,FS),blit=compile(VS,BLIT);
+const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+function bindAttr(p){const l=gl.getAttribLocation(p,'p');gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,2,gl.FLOAT,false,0,0)}
+const U={r:gl.getUniformLocation(prog,'r'),t:gl.getUniformLocation(prog,'t'),md:gl.getUniformLocation(prog,'md'),sd:gl.getUniformLocation(prog,'sd'),camf:gl.getUniformLocation(prog,'camf')};
+const BU={s:gl.getUniformLocation(blit,'s'),r:gl.getUniformLocation(blit,'r'),t:gl.getUniformLocation(blit,'t')};
+let W=0,H=0,fbo=null,tex=null,fw=0,fh=0;
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  W=Math.floor(innerWidth*dpr);H=Math.floor(innerHeight*dpr);
+  cv.width=W;cv.height=H;
+  fw=Math.max(140,Math.floor(W*iscale));fh=Math.max(240,Math.floor(H*iscale));
+  if(tex)gl.deleteTexture(tex);if(fbo)gl.deleteFramebuffer(fbo);
+  tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,fw,fh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+addEventListener('resize',resize);resize();
+
+/* ---------- audio: wind + warm pad + thunder (storm/night) ---------- */
+let ac=null,master=null,started=false,boomT=0,boomI=0,noiseBuf=null;
+function h1(n){const x=Math.sin(n*127.1+seed*31.7)*43758.5453;return x-Math.floor(x)}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  master=ac.createGain();master.gain.value=.42;
+  const comp=ac.createDynamicsCompressor();master.connect(comp);comp.connect(ac.destination);
+  noiseBuf=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);
+  const ch=noiseBuf.getChannelData(0);
+  let a=seed>>>0;
+  for(let i=0;i<ch.length;i++){a=a+0x6D2B79F5|0;let x=Math.imul(a^a>>>15,1|a);x=x+Math.imul(x^x>>>7,61|x)^x;ch[i]=(((x^x>>>14)>>>0)/4294967296)*2-1}
+  const wind=ac.createBufferSource();wind.buffer=noiseBuf;wind.loop=true;
+  const wf=ac.createBiquadFilter();wf.type='lowpass';wf.frequency.value=420;
+  const wg=ac.createGain();wg.gain.value=.12;
+  wind.connect(wf);wf.connect(wg);wg.connect(master);wind.start();
+  const lfo=ac.createOscillator(),lg=ac.createGain();
+  lfo.frequency.value=.09;lg.gain.value=160;
+  lfo.connect(lg);lg.connect(wf.frequency);lfo.start();
+  [[98,.03],[147.2,.022]].forEach(([f,g0])=>{
+    const o=ac.createOscillator();o.type='sine';o.frequency.value=f;
+    const g=ac.createGain();g.gain.value=g0;
+    o.connect(g);g.connect(master);o.start();
+  });
+  boomT=ac.currentTime+2;
+}
+function scheduleThunder(){
+  if(!ac||ac.state!=='running'||(mode!=='storm'&&mode!=='night'))return;
+  while(boomT<ac.currentTime+.3){
+    const i=boomI++;
+    const src=ac.createBufferSource();src.buffer=noiseBuf;src.playbackRate.value=.4+h1(i*5.1)*.3;
+    const f=ac.createBiquadFilter();f.type='lowpass';
+    f.frequency.setValueAtTime(240,boomT);
+    f.frequency.exponentialRampToValueAtTime(50,boomT+1.8);
+    const g=ac.createGain();
+    g.gain.setValueAtTime(.0001,boomT);
+    g.gain.exponentialRampToValueAtTime(.4,boomT+.04);
+    g.gain.exponentialRampToValueAtTime(.0001,boomT+2.1);
+    src.connect(f);f.connect(g);g.connect(master);
+    src.start(boomT);src.stop(boomT+2.2);
+    boomT+=(2.4+h1(i*9.3)*4.5)/speed;
+  }
+}
+
+/* ---------- render core + loop (adaptive internal resolution) ---------- */
+let elapsed=0,last=0,fpsE=30,fpsShown=0,adaptT=0;
+function renderFrame(t){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.viewport(0,0,fw,fh);
+  gl.useProgram(prog);bindAttr(prog);
+  gl.uniform2f(U.r,fw,fh);gl.uniform1f(U.t,t);
+  gl.uniform1f(U.md,MODES.indexOf(mode));gl.uniform1f(U.sd,seed%1000);
+  gl.uniform1f(U.camf,CAMS.indexOf(camMode));
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.viewport(0,0,W,H);
+  gl.useProgram(blit);bindAttr(blit);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.uniform1i(BU.s,0);gl.uniform2f(BU.r,W,H);gl.uniform1f(BU.t,t);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+window.__tick=(dt)=>{elapsed+=dt;renderFrame((elapsed+T0)*speed)};
+function loop(now){
+  requestAnimationFrame(loop);
+  now=now||0;const dt=Math.min(.05,(now-last)/1000||.016);last=now;
+  elapsed+=dt;const t=(elapsed+T0)*speed;
+  fpsE=fpsE*.92+(1/Math.max(dt,.001))*.08;
+  if(now-adaptT>700){adaptT=now;
+    if(fpsE<22&&iscale>.16){iscale=Math.max(.16,iscale*.84);resize()}
+    else if(fpsE>44&&iscale<Math.min(.8,.4*quality+.2)){iscale=Math.min(.8,iscale*1.12);resize()}
+  }
+  if(now-fpsShown>500){fpsShown=now;setText('metric',(isGL2?'WEBGL2':'WEBGL1')+' · '+VSTEPS+' SAMPLES · '+Math.round(fpsE)+' FPS')}
+  renderFrame(t);
+  scheduleThunder();
+}
+function start(){
+  if(started)return;started=true;
+  try{initAudio();if(ac&&ac.state==='suspended')ac.resume()}catch(e){console.warn('audio disabled',e)}
+  document.getElementById('boot').classList.add('gone');
+  if(PARAMS.get('hud')!=='0'){const h=document.getElementById('hud');h.classList.remove('ghost');setTimeout(()=>h.classList.add('ghost'),4200)}
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h')document.getElementById('hud').classList.toggle('ghost');
+  if(k==='c')camMode=CAMS[(CAMS.indexOf(camMode)+1)%CAMS.length];
+  const i='12345'.indexOf(k);
+  if(i>=0){mode=MODES[i];setText('title',mode.toUpperCase())}
+});
+if(PARAMS.get('hud')==='0'){document.getElementById('hud').style.display='none';document.getElementById('keys').style.display='none'}
+if(PARAMS.get('autostart')==='1')setTimeout(start,120);
+window.__start=start;
+setText('title',mode.toUpperCase());
+if(!FIXED)requestAnimationFrame(loop);
+window.__READY__=true;
+</script>
+</body>
+</html>

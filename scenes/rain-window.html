@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rain on the Window</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#0a0916}
+  body{font-family:'Inter',sans-serif;color:#e8ecff;cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(18,14,36,.42), rgba(5,4,12,.8) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(30px,5.6vw,76px);letter-spacing:.26em;text-indent:.26em;
+    background:linear-gradient(180deg,#fff 18%,#7ad8e8 55%,#9a5fd0);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(122,216,232,.22));
+  }
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:#8a93b8;letter-spacing:.12em}
+  #boot .start{margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:#7ad8e8;animation:pulse 2.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5a6184;white-space:nowrap}
+  #keys span{color:#8a93b8}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center, transparent 52%, rgba(0,0,8,.62) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div id="keys"><span>1·2·3</span>&nbsp;neon / warm / dusk&nbsp;&nbsp;·&nbsp;&nbsp;<span>H</span>&nbsp;hide</div>
+</div>
+<div id="boot">
+  <h1>RAIN&nbsp;ON&nbsp;THE&nbsp;WINDOW</h1>
+  <div class="sub">the city can wait — watch two drops race, pick a winner</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+
+<script>
+/* ============================================================
+   RAIN ON THE WINDOW — lo-fi staple (2D canvas, no WebGL).
+   Drops refract a procedurally painted neon city (clipped,
+   flipped, magnified background), merge, and race down glass.
+   ?palette=neon|warm|dusk  ?density=1.0  ?cars=1
+   ?autostart=1 ?seed=N ?hud=0 ?brand=TEXT — standard contract
+   ============================================================ */
+const PARAMS=new URLSearchParams(location.search);
+(function(){
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;'+
+    "font-family:'Cormorant Garamond',serif;font-weight:600;"+
+    'font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;'+
+    'color:rgba(150,220,235,.5);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(122,216,232,.3)';
+  document.body.appendChild(b);
+})();
+function showFatal(title,msg){
+  window.__FATAL__=title;
+  document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;'+
+    'justify-content:center;background:#0a0916;color:#e8ecff;font-family:Inter,sans-serif;'+
+    'text-align:center;padding:32px">'+title+'<br>'+msg+'</div>';
+}
+
+const PALETTES={
+  neon:{sky0:'#0b0a1e',sky1:'#16122e',street:'#1c1030',
+        boke:['#ff4fa3','#35d6e8','#ff9a3c','#b8e84f','#9a6cff','#ffd9e8','#7ad8ff']},
+  warm:{sky0:'#140d08',sky1:'#221207',street:'#2c1606',
+        boke:['#ffb347','#ff7a3c','#ffd98c','#e84f3c','#fff3d6','#ff9a5e','#d6b35e']},
+  dusk:{sky0:'#0a0e22',sky1:'#1a1438',street:'#241a44',
+        boke:['#7a8cff','#b46cff','#5ed6d0','#e8a0ff','#9fb4ff','#6c7ae8','#dceaff']},
+};
+let paletteKey=PARAMS.get('palette')||'neon';
+if(!PALETTES[paletteKey]) paletteKey='neon';
+const DENSITY=Math.max(0.2,Math.min(2.5,parseFloat(PARAMS.get('density')||'1')));
+const CARS=PARAMS.get('cars')!=='0';
+
+/* ============================================================
+   AUDIO — patter, taps, city rumble, vinyl crackle, car swells
+   ============================================================ */
+let ac=null,master=null,started=false,tapGainBase=0;
+function noiseBuffer(brown){
+  const len=ac.sampleRate*2.5,buf=ac.createBuffer(1,len,ac.sampleRate);
+  const d=buf.getChannelData(0); let lastV=0;
+  for(let i=0;i<len;i++){
+    const w=Math.random()*2-1;
+    if(brown){ lastV=(lastV+0.02*w)/1.02; d[i]=lastV*3.5; } else d[i]=w;
+  }
+  return buf;
+}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-18;comp.ratio.value=3.5;comp.connect(ac.destination);
+  master=ac.createGain();master.gain.value=0.9;master.connect(comp);
+  const t=ac.currentTime;
+  // continuous patter bed
+  const pat=ac.createBufferSource();pat.buffer=noiseBuffer(false);pat.loop=true;
+  const patBP=ac.createBiquadFilter();patBP.type='bandpass';patBP.frequency.value=2900;patBP.Q.value=0.8;
+  const patG=ac.createGain();patG.gain.value=0.028*DENSITY;
+  pat.connect(patBP);patBP.connect(patG);patG.connect(master);pat.start(t);
+  const lfo=ac.createOscillator();lfo.frequency.value=0.07;
+  const lfoG=ac.createGain();lfoG.gain.value=0.012*DENSITY;
+  lfo.connect(lfoG);lfoG.connect(patG.gain);lfo.start(t);
+  // city under everything
+  const city=ac.createBufferSource();city.buffer=noiseBuffer(true);city.loop=true;
+  const cityLP=ac.createBiquadFilter();cityLP.type='lowpass';cityLP.frequency.value=110;
+  const cityG=ac.createGain();cityG.gain.value=0.07;
+  city.connect(cityLP);cityLP.connect(cityG);cityG.connect(master);city.start(t);
+}
+function tap(big){ // one drop hits the glass
+  if(!ac||!started)return;
+  const t=ac.currentTime;
+  const n=ac.createBufferSource();n.buffer=noiseBuffer(false);
+  const hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=big?1100:2000;
+  const g=ac.createGain();
+  g.gain.setValueAtTime(big?0.05:0.018+Math.random()*0.014,t);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+(big?0.06:0.03));
+  const p=ac.createStereoPanner();p.pan.value=(Math.random()*2-1)*0.8;
+  n.connect(hp);hp.connect(g);g.connect(p);p.connect(master);
+  n.start(t);n.stop(t+0.08);
+}
+function crackle(){ // sparse vinyl dust
+  if(!ac||!started)return;
+  const t=ac.currentTime;
+  const o=ac.createOscillator();o.type='square';o.frequency.value=3000+Math.random()*2000;
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.008,t);g.gain.exponentialRampToValueAtTime(0.0001,t+0.012);
+  o.connect(g);g.connect(master);o.start(t);o.stop(t+0.015);
+}
+let carSwell=null;
+function carPassAudio(dir){
+  if(!ac||!started)return;
+  const t=ac.currentTime,dur=5;
+  const n=ac.createBufferSource();n.buffer=noiseBuffer(true);
+  const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=400;
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.085,t+dur*0.45);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  const p=ac.createStereoPanner();
+  p.pan.setValueAtTime(-0.8*dir,t);p.pan.linearRampToValueAtTime(0.8*dir,t+dur);
+  n.connect(lp);lp.connect(g);g.connect(p);p.connect(master);
+  n.start(t);n.stop(t+dur+0.1);
+}
+
+/* ============================================================
+   BACKGROUND — the blurred neon city, painted once
+   ============================================================ */
+const cv=document.createElement('canvas');document.body.appendChild(cv);
+const g=cv.getContext('2d');
+if(!g){showFatal('NO 2D CANVAS','This browser refused a 2D context.');}
+let W=0,H=0,DPR=1;
+const bg=document.createElement('canvas');
+let bgct=null;
+const signs=[]; // flickering bokeh indices
+function paintBG(){
+  const P=PALETTES[paletteKey];
+  bg.width=W*DPR; bg.height=H*DPR;
+  bgct=bg.getContext('2d');
+  const c=bgct; c.setTransform(DPR,0,0,DPR,0,0);
+  const grd=c.createLinearGradient(0,0,0,H);
+  grd.addColorStop(0,P.sky0); grd.addColorStop(0.62,P.sky1); grd.addColorStop(1,P.street);
+  c.fillStyle=grd; c.fillRect(0,0,W,H);
+  signs.length=0;
+  // dim window grids (building hints)
+  for(let b2=0;b2<6;b2++){
+    const bx=Math.random()*W, bw=40+Math.random()*90, by=H*(0.18+Math.random()*0.3);
+    for(let wy=by;wy<H*0.78;wy+=14+Math.random()*8){
+      for(let wx=bx;wx<bx+bw;wx+=12){
+        if(Math.random()<0.4) continue;
+        c.fillStyle='rgba(255,230,190,'+(0.02+Math.random()*0.05)+')';
+        c.fillRect(wx,wy,5,7);
+      }
+    }
+  }
+  // bokeh field — bigger and brighter toward the street
+  const n=86;
+  for(let i=0;i<n;i++){
+    const y=H*(0.12+Math.pow(Math.random(),0.7)*0.83);
+    const x=Math.random()*W;
+    const r=(6+Math.random()*46)*(0.6+y/H);
+    const col=P.boke[(Math.random()*P.boke.length)|0];
+    const a=0.05+Math.random()*0.16;
+    const rad=c.createRadialGradient(x,y,0,x,y,r);
+    rad.addColorStop(0,col+''); c.globalAlpha=a;
+    rad.addColorStop(0,col); rad.addColorStop(0.5,col); rad.addColorStop(1,'rgba(0,0,0,0)');
+    c.fillStyle=rad; c.beginPath(); c.arc(x,y,r,0,7); c.fill();
+    c.globalAlpha=1;
+    if(i%17===0) signs.push({x,y,r,col});
+    // street reflection smear
+    if(y>H*0.7&&Math.random()<0.5){
+      const sg=c.createLinearGradient(x,y,x,Math.min(H,y+r*3));
+      sg.addColorStop(0,col); sg.addColorStop(1,'rgba(0,0,0,0)');
+      c.globalAlpha=a*0.4; c.fillStyle=sg;
+      c.fillRect(x-r*0.18,y,r*0.36,r*3); c.globalAlpha=1;
+    }
+  }
+  // one neon sign bar
+  const sx=W*(0.18+Math.random()*0.6), sy=H*(0.3+Math.random()*0.2);
+  const scol=P.boke[0];
+  c.shadowColor=scol; c.shadowBlur=26;
+  c.fillStyle=scol; c.globalAlpha=0.5;
+  c.fillRect(sx,sy,7,90+Math.random()*60);
+  c.globalAlpha=1; c.shadowBlur=0;
+}
+let SCL=1; // droplet metrics scale with resolution — drops must read at 1080p
+function resize(){
+  DPR=Math.min(devicePixelRatio,1.5); W=innerWidth; H=innerHeight;
+  SCL=Math.max(1,Math.min(W,H)/420);
+  cv.width=W*DPR; cv.height=H*DPR; cv.style.width=W+'px'; cv.style.height=H+'px';
+  paintBG();
+}
+resize(); addEventListener('resize',resize);
+
+/* ============================================================
+   THE GLASS — droplet physics
+   ============================================================ */
+const statics=[]; // {x,y,r}
+const runners=[]; // {x,y,r,vy,grip,wob}
+const MAXS=380,MAXR=24;
+function spawnStatic(x,y,r){
+  if(statics.length>=MAXS){ statics.splice((Math.random()*statics.length)|0,1); }
+  statics.push({x:x!==undefined?x:Math.random()*W,
+                y:y!==undefined?y:Math.random()*H,
+                r:r!==undefined?r:(0.9+Math.random()*2.2)*SCL});
+}
+function spawnRunner(x,y,r){
+  if(runners.length>=MAXR) return;
+  runners.push({x:x!==undefined?x:Math.random()*W, y:y!==undefined?y:-8,
+    r:r!==undefined?r:(3.8+Math.random()*3.4)*SCL,
+    vy:0, grip:Math.random()*0.5, wob:Math.random()*7, trail:0});
+  tap(true);
+}
+function stepGlass(dt,t){
+  // ambient spawns
+  if(Math.random()<dt*22*DENSITY) spawnStatic();
+  if(Math.random()<dt*0.85*DENSITY) spawnRunner();
+  if(started&&Math.random()<dt*9*DENSITY) tap(false);
+  if(started&&Math.random()<dt*1.4) crackle();
+  for(let i=runners.length-1;i>=0;i--){
+    const d=runners[i];
+    if(d.grip>0){ d.grip-=dt; d.vy=0; }
+    else{
+      d.vy+=dt*9*(d.r/SCL-2.2);          // big drops fall faster
+      d.vy*=0.92;
+      d.y+=d.vy*dt*7*SCL;
+      d.x+=Math.sin(t*1.7+d.wob)*dt*5*SCL; // wander
+      d.trail+=d.vy*dt*7*SCL;
+      if(d.trail>(5+Math.random()*4)*SCL){  // leave a bead behind
+        d.trail=0;
+        spawnStatic(d.x+(Math.random()-0.5)*2*SCL, d.y-d.r*1.4, (0.9+Math.random()*1.5)*SCL);
+        d.r=Math.max(2.6*SCL,d.r-0.05*SCL);
+      }
+      if(Math.random()<dt*0.7) d.grip=0.15+Math.random()*0.7; // stick-slip hesitation
+    }
+    // absorb statics in the path
+    for(let s2=statics.length-1;s2>=0;s2--){
+      const s=statics[s2];
+      const dx=s.x-d.x, dy=s.y-d.y;
+      if(dx*dx+dy*dy<(d.r+s.r)*(d.r+s.r)*0.8){
+        statics.splice(s2,1);
+        d.r=Math.min(10*SCL,Math.sqrt(d.r*d.r+s.r*s.r*0.8));
+      }
+    }
+    // runner-runner merge
+    for(let j=runners.length-1;j>i;j--){
+      const o=runners[j];
+      const dx=o.x-d.x, dy=o.y-d.y;
+      if(dx*dx+dy*dy<(d.r+o.r)*(d.r+o.r)*0.55){
+        d.r=Math.min(11*SCL,Math.sqrt(d.r*d.r+o.r*o.r));
+        d.vy=Math.max(d.vy,o.vy); d.grip=0;
+        runners.splice(j,1); tap(true);
+      }
+    }
+    if(d.y>H+12) runners.splice(i,1);
+    else if(d.r<2.8*SCL){ spawnStatic(d.x,d.y,d.r*0.8); runners.splice(i,1); }
+  }
+}
+/* one drop, rendered as a lens */
+function drawDrop(x,y,r,detail){
+  g.save();
+  g.beginPath(); g.arc(x,y,r,0,7); g.clip();
+  const sr=r*3.1;
+  // flipped, magnified city in the drop
+  g.translate(x,y); g.scale(1,-1);
+  g.drawImage(bg,(x-sr/2)*DPR,(y-sr/2)*DPR,sr*DPR,sr*DPR, -r*1.15,-r*1.15, r*2.3,r*2.3);
+  // a drop gathers light from a wide angle — pull distant bokeh in, brightening it
+  g.globalCompositeOperation='lighter'; g.globalAlpha=0.45;
+  const wr=r*9;
+  g.drawImage(bg,(x-wr/2)*DPR,(y-wr/2)*DPR,wr*DPR,wr*DPR, -r*1.15,-r*1.15, r*2.3,r*2.3);
+  g.globalAlpha=1; g.globalCompositeOperation='source-over';
+  g.scale(1,-1);
+  // edge shading
+  const sh=g.createRadialGradient(0,0,r*0.45,0,0,r);
+  sh.addColorStop(0,'rgba(200,225,255,0.05)');
+  sh.addColorStop(0.8,'rgba(140,170,220,0.10)');
+  sh.addColorStop(1,'rgba(8,10,24,0.5)');
+  g.fillStyle=sh; g.fillRect(-r,-r,r*2,r*2);
+  g.restore();
+  g.strokeStyle='rgba(225,242,255,'+(detail?0.5:0.3)+')'; g.lineWidth=Math.max(1,r*0.07);
+  g.beginPath(); g.arc(x,y,r-Math.max(0.8,r*0.08),-2.4,-1.1); g.stroke();
+  if(detail){
+    g.fillStyle='rgba(255,255,255,0.8)';
+    g.beginPath(); g.arc(x-r*0.32,y-r*0.4,Math.max(0.9,r*0.14),0,7); g.fill();
+  }
+}
+
+/* ---------- cars crossing the street ---------- */
+const cars=[]; let carT=4;
+function stepCars(dt){
+  if(!CARS) return;
+  carT-=dt;
+  if(carT<=0){
+    const dir=Math.random()<0.5?1:-1;
+    cars.push({u:dir>0?-0.1:1.1, dir, y:H*0.86+Math.random()*H*0.06, hue:Math.random()<0.3});
+    carPassAudio(dir);
+    carT=7+Math.random()*9;
+  }
+  for(let i=cars.length-1;i>=0;i--){
+    const c2=cars[i]; c2.u+=c2.dir*dt*0.18;
+    if(c2.u<-0.15||c2.u>1.15) cars.splice(i,1);
+  }
+}
+function drawCars(){
+  for(const c2 of cars){
+    const x=c2.u*W;
+    const col=c2.hue?'rgba(255,120,90,':'rgba(255,235,200,';
+    for(const off of [-9,9]){
+      const rad=g.createRadialGradient(x+off,c2.y,0,x+off,c2.y,26);
+      rad.addColorStop(0,col+'0.5)'); rad.addColorStop(1,'rgba(0,0,0,0)');
+      g.fillStyle=rad; g.beginPath(); g.arc(x+off,c2.y,26,0,7); g.fill();
+    }
+  }
+}
+
+/* ============================================================
+   UI + MAIN LOOP
+   ============================================================ */
+const hud=document.getElementById('hud');
+let cursorTimer=null;
+addEventListener('mousemove',()=>{
+  document.body.classList.remove('nocursor');
+  clearTimeout(cursorTimer);
+  cursorTimer=setTimeout(()=>{if(started)document.body.classList.add('nocursor');},2400);
+});
+function start(){
+  if(started)return;
+  started=true;
+  try{initAudio();if(ac.state==='suspended')ac.resume();}catch(err){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h')hud.classList.toggle('ghost');
+  else if(k==='1'){paletteKey='neon';paintBG();}
+  else if(k==='2'){paletteKey='warm';paintBG();}
+  else if(k==='3'){paletteKey='dusk';paintBG();}
+});
+window.__start=start;
+if(PARAMS.get('hud')==='0')hud.style.display='none';
+if(PARAMS.get('autostart')==='1')setTimeout(start,150);
+
+let last=performance.now(),elapsed=0,flickerT=0;
+/* seed the pane, then pre-roll: trails and runners mid-race at frame one */
+for(let i=0;i<240;i++) spawnStatic();
+for(let i=0;i<300;i++) stepGlass(1/30,i/30);
+
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000;last=now;
+  if(dt>0.05)dt=0.05;
+  elapsed+=dt;
+
+  stepGlass(dt,elapsed);
+  stepCars(dt);
+
+  g.setTransform(DPR,0,0,DPR,0,0);
+  // the city, breathing very slightly
+  const sway=Math.sin(elapsed*0.1)*3;
+  g.drawImage(bg,sway*DPR,0,W*DPR,H*DPR,0,0,W,H);
+  drawCars();
+  // sign flicker
+  flickerT-=dt;
+  if(flickerT<=0&&signs.length){
+    const s=signs[(Math.random()*signs.length)|0];
+    g.globalAlpha=0.25+Math.random()*0.3;
+    const rad=g.createRadialGradient(s.x+sway,s.y,0,s.x+sway,s.y,s.r*1.3);
+    rad.addColorStop(0,s.col); rad.addColorStop(1,'rgba(0,0,0,0)');
+    g.fillStyle=rad; g.beginPath(); g.arc(s.x+sway,s.y,s.r*1.3,0,7); g.fill();
+    g.globalAlpha=1;
+    flickerT=0.06+Math.random()*0.5;
+  }
+  // glass sheen
+  const sheen=g.createLinearGradient(0,0,W,H);
+  sheen.addColorStop(0,'rgba(180,200,255,0.025)');
+  sheen.addColorStop(0.5,'rgba(0,0,0,0)');
+  sheen.addColorStop(1,'rgba(120,140,200,0.02)');
+  g.fillStyle=sheen; g.fillRect(0,0,W,H);
+  // droplets
+  for(const s of statics){
+    if(s.r<1.9*SCL){ // cheap micro-bead
+      g.fillStyle='rgba(205,228,252,0.30)';
+      g.beginPath(); g.arc(s.x,s.y,s.r,0,7); g.fill();
+      g.fillStyle='rgba(255,255,255,0.4)';
+      g.beginPath(); g.arc(s.x-s.r*0.3,s.y-s.r*0.3,s.r*0.35,0,7); g.fill();
+    }else drawDrop(s.x,s.y,s.r,false);
+  }
+  for(const d of runners) drawDrop(d.x,d.y,d.r,true);
+}
+animate();
+window.__READY__=true;
+</script>
+</body>
+</html>

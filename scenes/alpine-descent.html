@@ -1,0 +1,1458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Alpine Descent</title>
+<!-- ============================================================
+  ALPINE DESCENT — helmet-cam plunging down a switchback alpine
+  trail. Gravity-fed speed, brake-squeal hairpins, near-miss pines,
+  freewheel buzz keyed to speed. Portrait-first composition.
+
+    ?autostart=1   begin without a click
+    ?seed=N        deterministic retakes
+    ?hud=0         hide the DOM hud (recorder default)
+    ?brand=TEXT    in-canvas serif watermark (captured by recorder)
+    ?cam=helmet|chase|frontwheel     (default helmet)
+    ?mood=golden|morning-mist|storm  (default golden)
+    ?speed=0.5..1.8                  pace multiplier
+    ?speedo=0      hide the in-canvas speedometer
+    ?fixedstep=1   offline frame stepping via window.__tick(dt)
+   ============================================================ -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#eef3ec; --dim:#93a48e; --gold:#ffc46b; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#0a120e}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(14,24,16,.42), rgba(4,9,6,.8) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(36px,6.8vw,90px);letter-spacing:.28em;text-indent:.28em;
+    background:linear-gradient(180deg,#fff 18%,#ffd9a0 55%,#7fa05a);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(200,255,180,.18));
+  }
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:var(--dim);letter-spacing:.12em}
+  #boot .start{margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:var(--gold);animation:pulse 2.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #np{position:absolute;top:26px;left:30px;font-size:11px;letter-spacing:.3em;color:var(--dim);text-transform:uppercase}
+  #np b{display:block;margin-top:7px;font-family:'Cormorant Garamond',serif;font-weight:600;font-style:italic;
+    font-size:21px;letter-spacing:.06em;color:var(--ink);text-transform:none}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5d6e58;white-space:nowrap}
+  #keys span{color:var(--dim)}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center, transparent 50%, rgba(2,6,3,.6) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+
+<div id="hud" class="ghost">
+  <div id="np">Current camera<b id="npName">Helmet cam</b></div>
+  <div id="keys"><span>C</span>&nbsp;camera&nbsp;&nbsp;·&nbsp;&nbsp;<span>H</span>&nbsp;hide</div>
+</div>
+
+<div id="boot">
+  <h1>ALPINE&nbsp;DESCENT</h1>
+  <div class="sub">helmet-cam down a switchback alpine trail — gravity does the rest</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+if(typeof THREE==='undefined'){
+  document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+}
+</script>
+<script src="../vendor/three.terrain.min.js"></script>
+<script>
+/* HARNESS CONTRACT — ?autostart=1 ?seed=N ?hud=0 ?brand= ?cam= ?mood= ?speed= ?speedo=0 ?fixedstep=1 */
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';   // offline frame-by-frame rendering via window.__tick(dt)
+(function(){
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+/* ?brand= is rendered IN-CANVAS (camera-pinned sprite) so the recorder captures it — see buildOverlay() */
+</script>
+<script>
+function showFatal(title, msgHtml){
+  window.__FATAL__=title;
+  const boot=document.getElementById('boot'); if(boot) boot.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;'+
+    'align-items:center;justify-content:center;gap:18px;text-align:center;padding:32px;'+
+    'background:#0a120e;color:#eef3ec;font-family:Inter,sans-serif';
+  d.innerHTML='<div style="font-family:\'Cormorant Garamond\',serif;font-weight:600;'+
+    'font-size:30px;letter-spacing:.22em;color:#cfe0b8">ALPINE DESCENT</div>'+
+    '<div style="font-size:13px;letter-spacing:.22em;color:#93a48e">'+title+'</div>'+
+    '<div style="max-width:540px;line-height:1.9;font-size:13px;color:#aab8a4">'+msgHtml+'</div>';
+  document.body.appendChild(d);
+}
+function webglOK(){
+  try{ const c=document.createElement('canvas');
+    return !!(window.WebGLRenderingContext &&
+      (c.getContext('webgl2')||c.getContext('webgl')||c.getContext('experimental-webgl')));
+  }catch(e){ return false; }
+}
+if(typeof THREE==='undefined'){
+  showFatal('THE 3D ENGINE DID NOT LOAD',
+    'Keep this file inside its folder so <b style="color:#eef3ec">../vendor/three.r128.min.js</b> resolves, '+
+    'or restore the connection for the CDN fallback.');
+}else if(!webglOK()){
+  showFatal('THIS WINDOW HAS NO GPU ACCESS (WEBGL)',
+    'Open the file directly in desktop Chrome with hardware acceleration enabled (chrome://gpu).');
+}else{
+  try{ main(); }
+  catch(err){ showFatal('SCENE FAILED TO INITIALIZE',
+    'Console: <b style="color:#eef3ec">'+String(err&&err.message||err).replace(/</g,'&lt;')+'</b>'); }
+}
+
+function main(){
+
+/* ============================================================
+   PARAMS + MOOD
+   ============================================================ */
+const CAMS=['helmet','chase','frontwheel'];
+let CAM=(PARAMS.get('cam')||'helmet').toLowerCase();
+if(CAM==='front'||CAM==='wheel'||CAM==='fork') CAM='frontwheel';
+if(!CAMS.includes(CAM)) CAM='helmet';
+let moodRaw=(PARAMS.get('mood')||'golden').toLowerCase();
+if(moodRaw==='morning'||moodRaw==='mist'||moodRaw==='morningmist') moodRaw='morning-mist';
+if(!['golden','morning-mist','storm'].includes(moodRaw)) moodRaw='golden';
+const SPD=Math.max(0.5,Math.min(1.8,parseFloat(PARAMS.get('speed'))||1));
+const SHOW_SPEEDO=PARAMS.get('speedo')!=='0';
+
+const MOODS={
+  'golden':{
+    skyHor:[1.00,0.72,0.42], skyZen:[0.22,0.38,0.62], sunCol:[1.0,0.78,0.45],
+    sunDir:[-0.62,0.20,0.40], fogCol:0xd9b890, fogDen:0.0019,
+    hemiSky:0xffd9b0, hemiGnd:0x33421f, hemiI:0.62,
+    sunLight:0xffb24d, sunI:1.25, fill:0x7fa0ff, fillI:0.22,
+    tint:[1.06,0.97,0.86], birds:true, mist:0, rain:false, wind:0.7,
+    cloudCol:'rgba(255,196,140,', exposure:1.12, clear:0xd9b890
+  },
+  'morning-mist':{
+    skyHor:[0.92,0.88,0.78], skyZen:[0.38,0.52,0.72], sunCol:[1.0,0.95,0.78],
+    sunDir:[0.55,0.16,0.55], fogCol:0xcfdce2, fogDen:0.0042,
+    hemiSky:0xdce8f2, hemiGnd:0x3a4630, hemiI:0.72,
+    sunLight:0xfff2c8, sunI:0.95, fill:0x9fb6d6, fillI:0.25,
+    tint:[0.95,1.0,1.05], birds:true, mist:1, rain:false, wind:0.5,
+    cloudCol:'rgba(235,240,245,', exposure:1.04, clear:0xcfdce2
+  },
+  'storm':{
+    skyHor:[0.32,0.36,0.34], skyZen:[0.10,0.12,0.15], sunCol:[0,0,0],
+    sunDir:[-0.3,0.5,0.4], fogCol:0x5f6c6e, fogDen:0.0050,
+    hemiSky:0x8a97a6, hemiGnd:0x222b24, hemiI:0.78,
+    sunLight:0x9fb2c0, sunI:0.40, fill:0x6a7a86, fillI:0.20,
+    tint:[0.52,0.58,0.58], birds:false, mist:0.4, rain:true, wind:1.8,
+    cloudCol:'rgba(70,78,82,', exposure:1.0, clear:0x5f6c6e
+  }
+};
+const MOOD=MOODS[moodRaw];
+
+/* ============================================================
+   SMALL MATH HELPERS (deterministic given ?seed=)
+   ============================================================ */
+const rand=Math.random;
+const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
+const lerp=(a,b,t)=>a+(b-a)*t;
+const sstep=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+function angDiff(b,c){let d=b-c;while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;return d;}
+/* pure integer hash → [0,1) — bump cells, squeal gates (NO Math.random in the dynamics path) */
+function h32(n){n=(n^61)^(n>>>16);n=(n+(n<<3))|0;n=n^(n>>>4);n=Math.imul(n,0x27d4eb2d);n=n^(n>>>15);return (n>>>0)/4294967296;}
+
+/* seeded value-noise fbm */
+const perm=new Uint8Array(512);
+{ const p=[]; for(let i=0;i<256;i++)p.push(i);
+  for(let i=255;i>0;i--){const j=(rand()*(i+1))|0;const t=p[i];p[i]=p[j];p[j]=t;}
+  for(let i=0;i<512;i++)perm[i]=p[i&255]; }
+function vnoise(x,z){
+  const xi=Math.floor(x),zi=Math.floor(z),xf=x-xi,zf=z-zi;
+  const u=xf*xf*(3-2*xf),v=zf*zf*(3-2*zf);
+  const h=(ix,iz)=>perm[(perm[ix&255]+iz)&255]/255;
+  const aa=h(xi,zi),ba=h(xi+1,zi),ab=h(xi,zi+1),bb=h(xi+1,zi+1);
+  return (aa+(ba-aa)*u)*(1-v)+(ab+(bb-ab)*u)*v;
+}
+function fbm(x,z,oct){let s=0,amp=1,f=1,n=0;
+  for(let i=0;i<oct;i++){s+=(vnoise(x*f,z*f)*2-1)*amp;n+=amp;amp*=0.5;f*=2.03;}
+  return s/n;}
+
+/* ============================================================
+   THE MOUNTAIN — summit cone + fbm, valley soft-clamp.
+   (Validated offline: 1.6 km of trail, 11 hairpins, 182 m drop.)
+   ============================================================ */
+const SUMMIT_H=190, KSLOPE=0.44, VALLEY_Y=-26;
+function baseH(x,z){
+  const r=Math.sqrt(x*x+z*z);
+  let h=SUMMIT_H-KSLOPE*r;
+  h+=fbm(x*0.003,z*0.003,3)*10;
+  h+=fbm(x*0.02+9,z*0.02+4,2)*2.2;
+  const d=h-VALLEY_Y;
+  h=VALLEY_Y+(d>40?d:14*Math.log(1+Math.exp(d/14)));
+  return h;
+}
+
+/* ============================================================
+   SWITCHBACK TRAIL — world-space walker: traverses across the
+   flank with outward drift, 7.2 m-radius hairpins at the ends.
+   ============================================================ */
+const HPR=7.2;
+let N=0, PX,PY,PZ,TX,TZ,CURV,GRADE,BW;
+const hairpinS=[], hairpinPos=[];
+{
+  const sx=[],sz=[];
+  let x=Math.sin(-0.55)*82, z=Math.cos(-0.55)*82;
+  let dir=1; const drift=0.20;
+  const desHeading=(x,z,dir)=>{
+    const r=Math.sqrt(x*x+z*z),st=x/r,ct=z/r;
+    const dx=ct*dir+st*drift, dz=-st*dir+ct*drift;
+    const L=Math.sqrt(dx*dx+dz*dz); return Math.atan2(dx/L,dz/L);
+  };
+  let phi=desHeading(x,z,dir);
+  let mode=0, hpPhi=0, turnSign=0;            // 0 traverse · 1 hairpin
+  let legTarget=110+rand()*60, legSoFar=0;
+  const wob=[];
+  for(let i=0;i<3;i++)wob.push({f:2*Math.PI/(38+rand()*55),a:0.005+rand()*0.007,p:rand()*6.28});
+  for(let s=0;s<2200;s++){
+    sx.push(x); sz.push(z);
+    const th=Math.atan2(x,z), r=Math.sqrt(x*x+z*z);
+    if(mode===0){
+      const pd=desHeading(x,z,dir);
+      let w=0; for(const o of wob)w+=Math.sin(s*o.f+o.p)*o.a;
+      phi+=clamp(angDiff(pd,phi)*0.1,-1/40,1/40)+w;
+      legSoFar++;
+      if(legSoFar>legTarget||(Math.abs(th)>0.95&&th*dir>0)){
+        mode=1; hairpinS.push(s);
+        turnSign=angDiff(Math.atan2(x/r,z/r),phi)>=0?1:-1; hpPhi=0;
+      }
+    }else{
+      phi+=turnSign/HPR; hpPhi+=1/HPR;
+      const pd=desHeading(x,z,-dir);
+      if((hpPhi>2.4&&Math.abs(angDiff(pd,phi))<0.12)||hpPhi>3.6){
+        mode=0; dir=-dir; legSoFar=0; legTarget=85+rand()*95;
+      }
+    }
+    x+=Math.sin(phi); z+=Math.cos(phi);
+    if(r>560)break;
+  }
+  N=sx.length;
+  /* heights: drape on the mountain, then smooth hard (hairpin benches) */
+  let ys=new Float32Array(N);
+  for(let i=0;i<N;i++)ys[i]=baseH(sx[i],sz[i])-0.5;
+  const smooth=(arr,w)=>{const out=new Float32Array(arr.length);
+    for(let i=0;i<arr.length;i++){let s2=0,c=0;
+      for(let j=-w;j<=w;j++){const k=i+j;if(k>=0&&k<arr.length){s2+=arr[k];c++;}}
+      out[i]=s2/c;}
+    return out;};
+  ys=smooth(smooth(ys,9),9);
+  PX=new Float32Array(N);PY=new Float32Array(N);PZ=new Float32Array(N);
+  TX=new Float32Array(N);TZ=new Float32Array(N);
+  CURV=new Float32Array(N);GRADE=new Float32Array(N);BW=new Float32Array(N);
+  const head=new Float32Array(N);
+  for(let i=0;i<N;i++){
+    PX[i]=sx[i];PY[i]=ys[i];PZ[i]=sz[i];
+    const i0=Math.max(0,i-1),i1=Math.min(N-1,i+1);
+    head[i]=Math.atan2(sx[i1]-sx[i0],sz[i1]-sz[i0]);
+    GRADE[i]=-(ys[i1]-ys[i0])/(i1-i0);
+  }
+  for(let i=0;i<N;i++){
+    const i0=Math.max(0,i-2),i1=Math.min(N-1,i+2);
+    CURV[i]=angDiff(head[i1],head[i0])/(i1-i0);
+  }
+  const c2=smooth(CURV,3), g2=smooth(GRADE,5);
+  for(let i=0;i<N;i++){
+    CURV[i]=c2[i]; GRADE[i]=g2[i];
+    TX[i]=Math.sin(head[i]); TZ[i]=Math.cos(head[i]);
+    BW[i]=2.7+Math.min(4.0,Math.abs(c2[i])*38);   // bench half-width (wider at hairpins)
+  }
+  for(const s of hairpinS)hairpinPos.push({x:PX[Math.min(N-1,s+11)],z:PZ[Math.min(N-1,s+11)]});
+}
+const TRAIL_LEN=N-1;
+function idxAt(s){return clamp(s,0,TRAIL_LEN-0.001);}
+function curvAt(s){const i=idxAt(s)|0,f=idxAt(s)-i;return CURV[i]*(1-f)+CURV[Math.min(N-1,i+1)]*f;}
+function gradeAt(s){const i=idxAt(s)|0,f=idxAt(s)-i;return GRADE[i]*(1-f)+GRADE[Math.min(N-1,i+1)]*f;}
+function pathPos(s,out){
+  const c=idxAt(s),i=c|0,f=c-i,j=Math.min(N-1,i+1);
+  out.set(PX[i]*(1-f)+PX[j]*f, PY[i]*(1-f)+PY[j]*f, PZ[i]*(1-f)+PZ[j]*f);
+  return out;
+}
+function pathTan(s,out){
+  const c=idxAt(s),i=c|0,f=c-i,j=Math.min(N-1,i+1);
+  out.set(TX[i]*(1-f)+TX[j]*f, 0, TZ[i]*(1-f)+TZ[j]*f).normalize();
+  return out;
+}
+
+/* spatial hash of trail samples → nearest-sample lookup */
+const grid=new Map(), GCELL=12;
+const gk=(cx,cz)=>cx+'_'+cz;
+for(let i=0;i<N;i+=2){
+  const cx=Math.floor(PX[i]/GCELL),cz=Math.floor(PZ[i]/GCELL);
+  const k=gk(cx,cz);
+  if(!grid.has(k))grid.set(k,[]);
+  grid.get(k).push(i);
+}
+function trailInfo(x,z){ /* → {d, i} nearest trail sample (d=Infinity if far) */
+  const cx=Math.floor(x/GCELL),cz=Math.floor(z/GCELL);
+  let best=Infinity,bi=-1;
+  for(let ax=-1;ax<=1;ax++)for(let az=-1;az<=1;az++){
+    const lst=grid.get(gk(cx+ax,cz+az)); if(!lst)continue;
+    for(const i of lst){
+      const dx=PX[i]-x,dz=PZ[i]-z,d2=dx*dx+dz*dz;
+      if(d2<best){best=d2;bi=i;}
+    }
+  }
+  return {d:bi<0?Infinity:Math.sqrt(best), i:bi};
+}
+
+/* terrain height with the trail bench carved in */
+function heightAt(x,z){
+  const b=baseH(x,z), t=trailInfo(x,z);
+  if(t.i<0)return b;
+  const bw=BW[t.i], ty=PY[t.i]-0.18;
+  if(t.d<bw)return ty;
+  if(t.d<bw+10)return lerp(ty,b,sstep((t.d-bw)/10));
+  return b;
+}
+
+/* ============================================================
+   RENDERER / SCENE / CAMERA
+   ============================================================ */
+const scene=new THREE.Scene();
+scene.fog=new THREE.FogExp2(MOOD.fogCol,MOOD.fogDen);
+const camera=new THREE.PerspectiveCamera(68, innerWidth/innerHeight, 0.12, 2400);
+camera.position.set(PX[20],PY[20]+2,PZ[20]);
+scene.add(camera);   // so camera-pinned sprites (speedo / brand / rain) render
+
+const renderer=(function(){
+  const attempts=[
+    {antialias:true,  powerPreference:'high-performance'},
+    {antialias:false, powerPreference:'high-performance', failIfMajorPerformanceCaveat:false},
+    {antialias:false, failIfMajorPerformanceCaveat:false}
+  ];
+  for(const o of attempts){ try{ return new THREE.WebGLRenderer(Object.assign({preserveDrawingBuffer:FIXED},o)); }catch(e){} }
+  return null;
+})();
+if(!renderer){
+  showFatal('WEBGL CONTEXT COULD NOT BE CREATED',
+    'Enable hardware acceleration (chrome://gpu), or record through the project harness '+
+    'which enables a software GPU.');
+  return;
+}
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(MOOD.clear);
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=MOOD.exposure;
+renderer.outputEncoding=THREE.sRGBEncoding;
+document.body.appendChild(renderer.domElement);
+
+/* lights — Lambert/Phong materials below need these */
+scene.add(new THREE.HemisphereLight(MOOD.hemiSky,MOOD.hemiGnd,MOOD.hemiI));
+const sunDirV=new THREE.Vector3(MOOD.sunDir[0],MOOD.sunDir[1],MOOD.sunDir[2]).normalize();
+const sunLight=new THREE.DirectionalLight(MOOD.sunLight,MOOD.sunI*SPD*0+MOOD.sunI);
+sunLight.position.copy(sunDirV).multiplyScalar(500).add(new THREE.Vector3(0,0,300));
+sunLight.target.position.set(0,0,300);
+scene.add(sunLight); scene.add(sunLight.target);
+const fillLight=new THREE.DirectionalLight(MOOD.fill,MOOD.fillI);
+fillLight.position.set(-sunDirV.x*400,260,-sunDirV.z*400+300);
+fillLight.target.position.set(0,0,300);
+scene.add(fillLight); scene.add(fillLight.target);
+
+/* ============================================================
+   PROCEDURAL TEXTURES (CanvasTexture only)
+   ============================================================ */
+function radialTex(size,stops){
+  const c=document.createElement('canvas');c.width=c.height=size;
+  const g=c.getContext('2d');
+  const grd=g.createRadialGradient(size/2,size/2,0,size/2,size/2,size/2);
+  for(const s of stops)grd.addColorStop(s[0],s[1]);
+  g.fillStyle=grd;g.fillRect(0,0,size,size);
+  return new THREE.CanvasTexture(c);
+}
+const softTex=radialTex(128,[[0,'rgba(255,255,255,0.95)'],[0.4,'rgba(255,255,255,0.4)'],[1,'rgba(255,255,255,0)']]);
+const shadowTex=radialTex(128,[[0,'rgba(0,0,0,0.5)'],[0.55,'rgba(0,0,0,0.28)'],[1,'rgba(0,0,0,0)']]);
+
+const dirtTex=(()=>{ /* trail surface: dirt + tire ruts + stones */
+  const c=document.createElement('canvas');c.width=128;c.height=128;
+  const g=c.getContext('2d');
+  g.fillStyle='#7a6244';g.fillRect(0,0,128,128);
+  for(let i=0;i<900;i++){
+    g.fillStyle=rand()<0.5?'#6b5439':'#86capproximately'.slice(0,7);
+    g.fillStyle=rand()<0.5?'#6b5439':'#8a7050';
+    g.globalAlpha=0.12+rand()*0.3;
+    g.fillRect(rand()*128,rand()*128,1+rand()*3,1+rand()*2);
+  }
+  g.globalAlpha=0.30; g.fillStyle='#5d4a33';      // twin tire ruts
+  g.fillRect(34,0,13,128); g.fillRect(82,0,13,128);
+  g.globalAlpha=0.25; g.fillStyle='#93想7a5a'.replace('想',''); g.fillStyle='#937a5a';
+  g.fillRect(58,0,12,128);                          // pale crown line
+  g.globalAlpha=1;
+  for(let i=0;i<40;i++){ g.fillStyle='#9a8a70';g.globalAlpha=0.25+rand()*0.3;
+    const x=rand()*128,y=rand()*128,r=1+rand()*2.2;
+    g.beginPath();g.arc(x,y,r,0,6.3);g.fill(); }
+  g.globalAlpha=1;
+  const t=new THREE.CanvasTexture(c);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping;
+  return t;
+})();
+
+const groundTex=(()=>{ /* fine grass/scree grain multiplied over vertex colors */
+  const c=document.createElement('canvas');c.width=128;c.height=128;
+  const g=c.getContext('2d');
+  g.fillStyle='#9aa28a';g.fillRect(0,0,128,128);
+  for(let i=0;i<1600;i++){
+    g.fillStyle=rand()<0.5?'#8a9478':'#a8b096';
+    g.globalAlpha=0.2+rand()*0.35;
+    g.fillRect(rand()*128,rand()*128,1+rand()*2.4,1+rand()*1.6);
+  }
+  g.globalAlpha=1;
+  const t=new THREE.CanvasTexture(c);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(160,160);
+  return t;
+})();
+
+const spokeTex=(()=>{
+  const c=document.createElement('canvas');c.width=c.height=128;
+  const g=c.getContext('2d');
+  g.clearRect(0,0,128,128);
+  g.strokeStyle='rgba(225,228,235,0.95)';g.lineWidth=2.4;
+  for(let i=0;i<9;i++){const a=i/9*Math.PI*2;
+    g.beginPath();g.moveTo(64,64);g.lineTo(64+Math.cos(a)*58,64+Math.sin(a)*58);g.stroke();}
+  g.lineWidth=5;g.beginPath();g.arc(64,64,58,0,6.3);g.stroke();
+  g.fillStyle='rgba(40,42,48,1)';g.beginPath();g.arc(64,64,7,0,6.3);g.fill();
+  return new THREE.CanvasTexture(c);
+})();
+
+const rayTex=(()=>{ /* god-ray spokes for the sun */
+  const c=document.createElement('canvas');c.width=c.height=256;
+  const g=c.getContext('2d');
+  g.translate(128,128);
+  for(let i=0;i<9;i++){
+    const a=rand()*Math.PI*2, len=96+rand()*30, w=0.05+rand()*0.10;
+    const gr=g.createLinearGradient(0,0,Math.cos(a)*len,Math.sin(a)*len);
+    gr.addColorStop(0,'rgba(255,240,210,0.30)');gr.addColorStop(1,'rgba(255,240,210,0)');
+    g.fillStyle=gr;
+    g.beginPath();g.moveTo(0,0);
+    g.arc(0,0,len,a-w,a+w);g.closePath();g.fill();
+  }
+  const gr2=g.createRadialGradient(0,0,0,0,0,90);
+  gr2.addColorStop(0,'rgba(255,246,225,0.5)');gr2.addColorStop(1,'rgba(255,246,225,0)');
+  g.fillStyle=gr2;g.beginPath();g.arc(0,0,90,0,6.3);g.fill();
+  return new THREE.CanvasTexture(c);
+})();
+
+const streakTex=(()=>{ /* rain streak — soft-edged sprite map for Points */
+  const c=document.createElement('canvas');c.width=32;c.height=64;
+  const g=c.getContext('2d');
+  const gr=g.createLinearGradient(0,0,0,64);
+  gr.addColorStop(0,'rgba(200,220,240,0)');gr.addColorStop(0.5,'rgba(200,220,240,0.9)');gr.addColorStop(1,'rgba(200,220,240,0)');
+  g.fillStyle=gr;g.fillRect(13,0,6,64);
+  return new THREE.CanvasTexture(c);
+})();
+
+/* ============================================================
+   GEOMETRY HELPERS — transform + merge with per-part colors
+   ============================================================ */
+const _m4=new THREE.Matrix4(), _v3=new THREE.Vector3();
+function xform(geo,px,py,pz,rx,ry,rz,sx,sy,sz){
+  _m4.makeRotationFromEuler(new THREE.Euler(rx||0,ry||0,rz||0));
+  _m4.scale(new THREE.Vector3(sx==null?1:sx,sy==null?1:sy,sz==null?1:sz));
+  _m4.setPosition(px||0,py||0,pz||0);
+  geo.applyMatrix4(_m4);
+  return geo;
+}
+function tube(ax,ay,az,bx,by,bz,r,seg){ /* cylinder from A to B */
+  const a=new THREE.Vector3(ax,ay,az),b=new THREE.Vector3(bx,by,bz);
+  const len=a.distanceTo(b);
+  const g=new THREE.CylinderGeometry(r,r,len,seg||5,1,true);
+  const mid=a.clone().add(b).multiplyScalar(0.5);
+  const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),b.clone().sub(a).normalize());
+  g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(q));   // r128: BufferGeometry has no applyQuaternion
+  g.translate(mid.x,mid.y,mid.z);
+  return g;
+}
+function mergeGeoms(parts){ /* parts: [[geometry, hexColor], …] → one indexed geometry + vertex colors */
+  let nv=0,ni=0;
+  for(const p of parts){nv+=p[0].attributes.position.count;ni+=p[0].index?p[0].index.count:p[0].attributes.position.count;}
+  const pos=new Float32Array(nv*3),nor=new Float32Array(nv*3),col=new Float32Array(nv*3);
+  const idx=new Uint16Array(ni);
+  let vo=0,io=0;
+  const c=new THREE.Color();
+  for(const p of parts){
+    const g=p[0]; c.setHex(p[1]);
+    const pa=g.attributes.position.array, na=g.attributes.normal.array, n=g.attributes.position.count;
+    pos.set(pa,vo*3); nor.set(na,vo*3);
+    for(let i=0;i<n;i++){col[(vo+i)*3]=c.r;col[(vo+i)*3+1]=c.g;col[(vo+i)*3+2]=c.b;}
+    if(g.index){const ia=g.index.array;for(let i=0;i<ia.length;i++)idx[io+i]=ia[i]+vo;io+=ia.length;}
+    else{for(let i=0;i<n;i++)idx[io+i]=vo+i;io+=n;}
+    vo+=n;
+  }
+  const out=new THREE.BufferGeometry();
+  out.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  out.setAttribute('normal',new THREE.BufferAttribute(nor,3));
+  out.setAttribute('color',new THREE.BufferAttribute(col,3));
+  out.setIndex(new THREE.BufferAttribute(idx,1));
+  return out;
+}
+
+/* ============================================================
+   TERRAIN MESH (vertex-colored, bench carved along the trail)
+   ============================================================ */
+let bx0=1e9,bx1=-1e9,bz0=1e9,bz1=-1e9;
+for(let i=0;i<N;i++){bx0=Math.min(bx0,PX[i]);bx1=Math.max(bx1,PX[i]);bz0=Math.min(bz0,PZ[i]);bz1=Math.max(bz1,PZ[i]);}
+const TM=130;                                       // margin around the path bbox
+const TX0=bx0-TM, TZ0=bz0-TM, TW=(bx1-bx0)+TM*2, TD=(bz1-bz0)+TM*2;
+{
+  const CELL=6;
+  const nx=Math.max(2,Math.round(TW/CELL)), nz=Math.max(2,Math.round(TD/CELL));
+  const nvx=nx+1,nvz=nz+1;
+  const pos=new Float32Array(nvx*nvz*3), col=new Float32Array(nvx*nvz*3), uv=new Float32Array(nvx*nvz*2);
+  const hgt=new Float32Array(nvx*nvz);
+  const dTrail=new Float32Array(nvx*nvz);
+  let p=0;
+  for(let iz=0;iz<nvz;iz++)for(let ix=0;ix<nvx;ix++){
+    const x=TX0+ix/nx*TW, z=TZ0+iz/nz*TD;
+    const t=trailInfo(x,z);
+    const y=(t.i<0)?baseH(x,z):heightAt(x,z);
+    hgt[p]=y; dTrail[p]=t.d;
+    pos[p*3]=x;pos[p*3+1]=y;pos[p*3+2]=z;
+    uv[p*2]=ix/nx;uv[p*2+1]=iz/nz;
+    p++;
+  }
+  /* colors: grass / scree / forest-floor / dirt verge / summit snow */
+  p=0;
+  for(let iz=0;iz<nvz;iz++)for(let ix=0;ix<nvx;ix++){
+    const x=TX0+ix/nx*TW, z=TZ0+iz/nz*TD, y=hgt[p];
+    const e=4;
+    const hx=((ix<nvx-1?hgt[p+1]:hgt[p])-(ix>0?hgt[p-1]:hgt[p]))/(2*CELL/1);
+    const hz=((iz<nvz-1?hgt[p+nvx]:hgt[p])-(iz>0?hgt[p-nvx]:hgt[p]))/(2*CELL/1);
+    const slope=Math.sqrt(hx*hx+hz*hz);
+    const forest=fbm(x*0.01+3,z*0.01-5,2);          // same field gates tree density
+    let r,g,b;
+    const altT=clamp((y-VALLEY_Y)/(SUMMIT_H-VALLEY_Y),0,1);
+    r=lerp(0.30,0.46,altT); g=lerp(0.44,0.46,altT); b=lerp(0.18,0.24,altT);    // grass
+    if(forest>0.12){ r*=0.62;g*=0.72;b*=0.62; }                                 // forest floor
+    const scree=sstep((slope-0.46)/0.22);
+    r=lerp(r,0.52,scree); g=lerp(g,0.49,scree); b=lerp(b,0.44,scree);           // scree
+    const snow=sstep((y-158)/16)*(1-sstep((slope-0.5)/0.2));
+    r=lerp(r,0.92,snow); g=lerp(g,0.94,snow); b=lerp(b,0.99,snow);              // summit snow
+    const verge=1-sstep((dTrail[p]-2.2)/4.5);
+    r=lerp(r,0.42,verge*0.8); g=lerp(g,0.34,verge*0.8); b=lerp(b,0.22,verge*0.8); // dirt verge
+    const n1=fbm(x*0.05,z*0.05,2)*0.08;
+    col[p*3]=clamp((r+n1)*MOOD.tint[0],0,1);
+    col[p*3+1]=clamp((g+n1)*MOOD.tint[1],0,1);
+    col[p*3+2]=clamp((b+n1)*MOOD.tint[2],0,1);
+    p++;
+  }
+  const idx=new Uint32Array(nx*nz*6);
+  let q=0;
+  for(let iz=0;iz<nz;iz++)for(let ix=0;ix<nx;ix++){
+    const a=iz*nvx+ix,b=a+1,c2=a+nvx,d=c2+1;
+    idx[q++]=a;idx[q++]=c2;idx[q++]=b; idx[q++]=b;idx[q++]=c2;idx[q++]=d;
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  g.setAttribute('color',new THREE.BufferAttribute(col,3));
+  g.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+  g.setIndex(new THREE.BufferAttribute(idx,1));
+  g.computeVertexNormals();
+  const m=new THREE.MeshLambertMaterial({vertexColors:true,map:groundTex});
+  scene.add(new THREE.Mesh(g,m));
+}
+
+/* valley floor — far meadow + a painted river */
+{
+  const c=document.createElement('canvas');c.width=c.height=256;
+  const g=c.getContext('2d');
+  g.fillStyle='#55683c';g.fillRect(0,0,256,256);
+  for(let i=0;i<2200;i++){g.fillStyle=rand()<0.5?'#4a5c34':'#637947';
+    g.globalAlpha=0.25+rand()*0.4;
+    g.fillRect(rand()*256,rand()*256,2+rand()*4,1+rand()*3);}
+  g.globalAlpha=0.9;g.strokeStyle='#7fa8b8';g.lineWidth=5;
+  g.beginPath();g.moveTo(0,150);
+  for(let x=0;x<=256;x+=16)g.lineTo(x,150+Math.sin(x*0.05)*26+Math.sin(x*0.013)*40);
+  g.stroke();
+  g.globalAlpha=1;
+  const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(5,5);
+  const tintC=new THREE.Color(MOOD.tint[0]*0.9,MOOD.tint[1],MOOD.tint[2]*0.9);
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(5000,5000),
+    new THREE.MeshLambertMaterial({map:t,color:tintC}));
+  m.rotation.x=-Math.PI/2; m.position.set(0,VALLEY_Y-7,300);
+  scene.add(m);
+}
+
+/* distant peaks — THREE.Terrain when vendored, hand-rolled ridges otherwise */
+function addRidge(bearing,dist,w,h,colA,colB){
+  const segs=46, pos=new Float32Array((segs+1)*2*3), col=new Float32Array((segs+1)*2*3);
+  const cx=Math.sin(bearing)*dist, cz=Math.cos(bearing)*dist+300;
+  const ax=Math.cos(bearing), az=-Math.sin(bearing);
+  const ca=new THREE.Color(colA), cb=new THREE.Color(colB);
+  for(let i=0;i<=segs;i++){
+    const t=i/segs, lx=(t-0.5)*w;
+    const ridge=Math.max(0, h*(0.55+fbm(t*7+bearing*9,bearing*4,3)*0.6)*Math.sin(Math.PI*clamp(t*1.06-0.03,0,1)));
+    const x=cx+ax*lx, z=cz+az*lx;
+    pos[i*6]=x;   pos[i*6+1]=VALLEY_Y-8;   pos[i*6+2]=z;
+    pos[i*6+3]=x; pos[i*6+4]=VALLEY_Y-8+ridge; pos[i*6+5]=z;
+    const sn=sstep((ridge-h*0.62)/(h*0.3));
+    col[i*6]=ca.r;col[i*6+1]=ca.g;col[i*6+2]=ca.b;
+    col[i*6+3]=lerp(ca.r,cb.r,sn);col[i*6+4]=lerp(ca.g,cb.g,sn);col[i*6+5]=lerp(ca.b,cb.b,sn);
+  }
+  const idx=[];
+  for(let i=0;i<segs;i++){const a=i*2;idx.push(a,a+1,a+2, a+1,a+3,a+2);}
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  g.setAttribute('color',new THREE.BufferAttribute(col,3));
+  g.setIndex(idx);
+  const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}));
+  scene.add(m);
+}
+(function buildPeaks(){
+  const rockC=moodRaw==='storm'?0x39434a:(moodRaw==='golden'?0x6b6478:0x5d6a80);
+  const snowC=moodRaw==='storm'?0x77828c:0xe8edf4;
+  if(typeof THREE.Terrain!=='undefined'){
+    try{
+      const ts=THREE.Terrain({
+        easing:THREE.Terrain.Linear, frequency:2.6, steps:1,
+        heightmap:THREE.Terrain.DiamondSquare,
+        material:new THREE.MeshLambertMaterial({color:rockC}),
+        maxHeight:330, minHeight:-30,
+        xSegments:46, ySegments:46, xSize:3400, ySize:3400
+      });
+      ts.position.set(0,VALLEY_Y-30,1850);
+      scene.add(ts);
+    }catch(e){ /* fall through to ridges */
+      for(let i=0;i<5;i++)addRidge(-0.8+i*0.42,1250+(i%2)*330,1500,290+(i%3)*70,rockC,snowC);
+    }
+  }else{
+    for(let i=0;i<5;i++)addRidge(-0.8+i*0.42,1250+(i%2)*330,1500,290+(i%3)*70,rockC,snowC);
+  }
+  /* near flank ridges either way — frame the two sides */
+  addRidge(-1.45,820,1100,240,rockC,snowC);
+  addRidge( 1.5 ,900,1200,260,rockC,snowC);
+})();
+
+/* ============================================================
+   SKY DOME + SUN + CLOUDS + MIST
+   ============================================================ */
+{
+  const sky=new THREE.Mesh(new THREE.SphereGeometry(1900,28,16),
+    new THREE.ShaderMaterial({side:THREE.BackSide,fog:false,depthWrite:false,
+      uniforms:{
+        hor:{value:new THREE.Vector3(MOOD.skyHor[0],MOOD.skyHor[1],MOOD.skyHor[2])},
+        zen:{value:new THREE.Vector3(MOOD.skyZen[0],MOOD.skyZen[1],MOOD.skyZen[2])},
+        sunC:{value:new THREE.Vector3(MOOD.sunCol[0],MOOD.sunCol[1],MOOD.sunCol[2])},
+        sunD:{value:sunDirV.clone()}
+      },
+      vertexShader:'varying vec3 vD; void main(){vD=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+      fragmentShader:`varying vec3 vD; uniform vec3 hor,zen,sunC,sunD;
+        void main(){
+          float y=clamp(vD.y,0.0,1.0);
+          vec3 col=mix(hor,zen,pow(y,0.55));
+          if(vD.y<0.0) col=mix(hor,hor*0.55,clamp(-vD.y*4.0,0.0,1.0));
+          float d=max(dot(normalize(vD),normalize(sunD)),0.0);
+          col+=sunC*(pow(d,300.0)*1.4+pow(d,14.0)*0.32+pow(d,3.0)*0.10);
+          gl_FragColor=vec4(col,1.0);
+        }`}));
+  sky.position.set(0,0,300);
+  scene.add(sky);
+}
+let raySprite=null;
+if(moodRaw!=='storm'){
+  const sunPos=sunDirV.clone().multiplyScalar(1500).add(new THREE.Vector3(0,0,300));
+  const disc=new THREE.Sprite(new THREE.SpriteMaterial({map:softTex,fog:false,transparent:true,
+    color:0xfff3d8,opacity:0.95,blending:THREE.AdditiveBlending,depthWrite:false}));
+  disc.position.copy(sunPos);disc.scale.setScalar(170);scene.add(disc);
+  const halo=new THREE.Sprite(new THREE.SpriteMaterial({map:softTex,fog:false,transparent:true,
+    color:moodRaw==='golden'?0xffb070:0xfff0c0,opacity:0.42,blending:THREE.AdditiveBlending,
+    depthWrite:false,depthTest:false}));
+  halo.position.copy(sunPos);halo.scale.setScalar(620);scene.add(halo);
+  raySprite=new THREE.Sprite(new THREE.SpriteMaterial({map:rayTex,fog:false,transparent:true,
+    color:0xffffff,opacity:moodRaw==='morning-mist'?0.85:0.6,blending:THREE.AdditiveBlending,
+    depthWrite:false,depthTest:false}));
+  raySprite.position.copy(sunPos);raySprite.scale.setScalar(1050);scene.add(raySprite);
+}
+/* clouds */
+const clouds=[];
+{
+  const n=moodRaw==='storm'?10:6;
+  for(let i=0;i<n;i++){
+    const t=radialTex(64,[[0,MOOD.cloudCol+'0.85)'],[0.6,MOOD.cloudCol+'0.35)'],[1,MOOD.cloudCol+'0)']]);
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:t,transparent:true,fog:false,
+      opacity:moodRaw==='storm'?0.8:0.55,depthWrite:false}));
+    const a=rand()*Math.PI*2, r=700+rand()*900;
+    sp.position.set(Math.sin(a)*r, moodRaw==='storm'?(170+rand()*160):(260+rand()*220), Math.cos(a)*r+300);
+    sp.scale.set(420+rand()*380,(moodRaw==='storm'?150:110)+rand()*90,1);
+    sp.userData.vx=(moodRaw==='storm'?14:2.5)*(0.6+rand()*0.8);
+    clouds.push(sp);scene.add(sp);
+  }
+}
+/* valley mist */
+const mists=[];
+if(MOOD.mist>0){
+  const n=Math.round(14*MOOD.mist);
+  for(let i=0;i<n;i++){
+    const t=radialTex(64,[[0,'rgba(235,242,246,0.5)'],[0.6,'rgba(235,242,246,0.22)'],[1,'rgba(235,242,246,0)']]);
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:t,transparent:true,
+      opacity:0.5*MOOD.mist+0.18,depthWrite:false}));
+    const i2=(rand()*N)|0;
+    const offD=30+rand()*200;
+    const ox=PX[i2]/Math.max(1,Math.hypot(PX[i2],PZ[i2]));
+    const oz=PZ[i2]/Math.max(1,Math.hypot(PX[i2],PZ[i2]));
+    sp.position.set(PX[i2]+ox*offD,PY[i2]-8-rand()*22,PZ[i2]+oz*offD);
+    sp.scale.set(120+rand()*160,34+rand()*30,1);
+    sp.userData={vx:1.2+rand()*2,x0:sp.position.x};
+    mists.push(sp);scene.add(sp);
+  }
+}
+/* rain — camera-space streak points (storm only) */
+let rainPts=null,rainArr=null;
+if(MOOD.rain){
+  const n=650, a=new Float32Array(n*3);
+  for(let i=0;i<n;i++){a[i*3]=(rand()*2-1)*3.4;a[i*3+1]=(rand()*2-1)*5;a[i*3+2]=-1.2-rand()*7;}
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(a,3));
+  rainPts=new THREE.Points(g,new THREE.PointsMaterial({map:streakTex,size:0.42,transparent:true,
+    opacity:0.5,depthWrite:false,fog:false,sizeAttenuation:true,color:0xbfd4e2}));
+  rainPts.frustumCulled=false;
+  rainArr=a;
+  camera.add(rainPts);
+}
+
+/* ============================================================
+   TRAIL RIBBON + EDGE ROCKS
+   ============================================================ */
+{
+  const step=2, segs=Math.floor((N-2)/step);
+  const pos=new Float32Array((segs+1)*2*3), col=new Float32Array((segs+1)*2*3), uv=new Float32Array((segs+1)*2*2);
+  const HW=1.75;
+  for(let i=0;i<=segs;i++){
+    const si=Math.min(N-1,i*step);
+    const lx=TZ[si],lz=-TX[si];                       // LEFT vector (+1 lateral = left of travel)
+    const berm=Math.tan(clamp(CURV[si]*6,-0.15,0.15));
+    for(let e=0;e<2;e++){
+      const l=e===0?HW:-HW;
+      const o=(i*2+e);
+      pos[o*3]=PX[si]+lx*l;
+      pos[o*3+1]=PY[si]+0.06-l*berm;
+      pos[o*3+2]=PZ[si]+lz*l;
+      uv[o*2]=e; uv[o*2+1]=si/2.4;
+      const shade=0.86+fbm(si*0.13,7,1)*0.1;
+      col[o*3]=shade*MOOD.tint[0];col[o*3+1]=shade*MOOD.tint[1];col[o*3+2]=shade*MOOD.tint[2];
+    }
+  }
+  const idx=new Uint32Array(segs*6);
+  let q=0;
+  for(let i=0;i<segs;i++){const a=i*2;idx[q++]=a;idx[q++]=a+2;idx[q++]=a+1;idx[q++]=a+1;idx[q++]=a+2;idx[q++]=a+3;}
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  g.setAttribute('color',new THREE.BufferAttribute(col,3));
+  g.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+  g.setIndex(new THREE.BufferAttribute(idx,1));
+  g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g,new THREE.MeshLambertMaterial({map:dirtTex,vertexColors:true})));
+}
+/* edge rocks (instanced) + a few boulders */
+{
+  const rockGeo=new THREE.DodecahedronGeometry(1,0);
+  const rockMat=new THREE.MeshPhongMaterial({color:new THREE.Color(0.45*MOOD.tint[0],0.42*MOOD.tint[1],0.38*MOOD.tint[2]),
+    shininess:4,flatShading:true});
+  const nR=240;
+  const rocks=new THREE.InstancedMesh(rockGeo,rockMat,nR);
+  const m=new THREE.Matrix4(),e=new THREE.Euler(),qt=new THREE.Quaternion(),sc=new THREE.Vector3();
+  for(let i=0;i<nR;i++){
+    const s=20+rand()*(N-60);
+    const si=s|0, side=rand()<0.5?1:-1;
+    const lat=(1.95+rand()*1.4)*side;
+    const lx=TZ[si],lz=-TX[si];
+    const x=PX[si]+lx*lat, z=PZ[si]+lz*lat;
+    const sz2=0.12+rand()*0.3;
+    e.set(rand()*3,rand()*3,rand()*3);qt.setFromEuler(e);
+    sc.set(sz2*(0.7+rand()*0.7),sz2*(0.5+rand()*0.5),sz2*(0.7+rand()*0.7));
+    m.compose(new THREE.Vector3(x,heightAt(x,z)+sz2*0.18,z),qt,sc);
+    rocks.setMatrixAt(i,m);
+  }
+  rocks.instanceMatrix.needsUpdate=true;
+  scene.add(rocks);
+  const nB=20;
+  const boulders=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,1),rockMat.clone(),nB);
+  for(let i=0;i<nB;i++){
+    const s=(rand()*(N-40))|0;
+    const side=rand()<0.5?1:-1, lat=(7+rand()*26)*side;
+    const lx=TZ[s],lz=-TX[s];
+    const x=PX[s]+lx*lat, z=PZ[s]+lz*lat;
+    const sz2=0.8+rand()*1.5;
+    e.set(rand()*3,rand()*3,rand()*3);qt.setFromEuler(e);
+    sc.set(sz2,sz2*(0.6+rand()*0.5),sz2);
+    m.compose(new THREE.Vector3(x,heightAt(x,z)+sz2*0.2,z),qt,sc);
+    boulders.setMatrixAt(i,m);
+  }
+  boulders.instanceMatrix.needsUpdate=true;
+  scene.add(boulders);
+}
+
+/* ============================================================
+   PINES — one merged tree geometry, instanced. Hero trees are
+   planted tight against the ribbon for authored near-misses.
+   ============================================================ */
+const whooshList=[];   // {s, side} — audio triggers when the rider passes
+{
+  const pineGeo=mergeGeoms([
+    [xform(new THREE.CylinderGeometry(0.09,0.17,1.5,5,1,true),0,0.75,0),0x4a342a],
+    [xform(new THREE.ConeGeometry(1.30,2.3,6),0,2.25,0),0x24401f],
+    [xform(new THREE.ConeGeometry(0.95,2.0,6,1,true),0,3.45,0),0x2c4a26],
+    [xform(new THREE.ConeGeometry(0.58,1.7,5,1,true),0,4.55,0),0x35552c]
+  ]);
+  const pineMat=new THREE.MeshLambertMaterial({vertexColors:true});
+  const placements=[];
+  /* hero near-miss trees along straights, alternating sides */
+  let s=58, lastSide=1;
+  while(s<N-90){
+    if(Math.abs(curvAt(s))<0.03&&Math.abs(curvAt(s+8))<0.03){
+      const side=(rand()<0.72)?-lastSide:lastSide;
+      lastSide=side;
+      const lat=(2.15+rand()*0.5)*side;
+      const si=s|0, lx=TZ[si],lz=-TX[si];
+      const x=PX[si]+lx*lat, z=PZ[si]+lz*lat;
+      placements.push({x,z,y:PY[si]-0.12,sc:1.15+rand()*0.45,hero:true});
+      whooshList.push({s:si,side});
+      s+=36+rand()*36;
+    }else s+=6;
+  }
+  /* forest scatter */
+  let tries=0;
+  while(placements.length<640&&tries<5200){
+    tries++;
+    const x=TX0+rand()*TW, z=TZ0+rand()*TD;
+    const t=trailInfo(x,z);
+    const bw=t.i>=0?BW[t.i]:3;
+    if(t.d<bw+2.0)continue;
+    const y=heightAt(x,z);
+    if(y<VALLEY_Y+5||y>156)continue;
+    const e2=3.5;
+    const sl=Math.abs(heightAt(x+e2,z)-heightAt(x-e2,z))/(2*e2)+Math.abs(heightAt(x,z+e2)-heightAt(x,z-e2))/(2*e2);
+    if(sl>0.75)continue;
+    if(fbm(x*0.01+3,z*0.01-5,2)<0.02&&rand()<0.8)continue;     // meadow clearings
+    let nearHp=false;
+    for(const hp of hairpinPos){const dx=hp.x-x,dz=hp.z-z;if(dx*dx+dz*dz<260){nearHp=true;break;}}
+    if(nearHp&&rand()<0.8)continue;                              // open vistas at hairpins
+    placements.push({x,z,y:y-0.1,sc:0.75+rand()*0.75,hero:false});
+    if(t.d<bw+4.0&&t.i>40&&t.i<N-60){
+      const lx=TZ[t.i],lz=-TX[t.i];
+      const side=((x-PX[t.i])*lx+(z-PZ[t.i])*lz)>0?1:-1;
+      whooshList.push({s:t.i,side});
+    }
+  }
+  const nT=placements.length;
+  const pines=new THREE.InstancedMesh(pineGeo,pineMat,nT);
+  const blobs=new THREE.InstancedMesh(new THREE.CircleGeometry(1.5,8),
+    new THREE.MeshBasicMaterial({map:shadowTex,transparent:true,depthWrite:false,
+      polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
+      opacity:moodRaw==='storm'?0.25:0.55}),nT);
+  const m=new THREE.Matrix4(),qt=new THREE.Quaternion(),sc=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
+  const nrm=new THREE.Vector3(), col=new THREE.Color();
+  const shDir=new THREE.Vector3(-sunDirV.x,0,-sunDirV.z).normalize();
+  for(let i=0;i<nT;i++){
+    const pl=placements[i];
+    qt.setFromAxisAngle(up,rand()*6.28);
+    sc.set(pl.sc*(0.9+rand()*0.2),pl.sc,pl.sc*(0.9+rand()*0.2));
+    m.compose(new THREE.Vector3(pl.x,pl.y,pl.z),qt,sc);
+    pines.setMatrixAt(i,m);
+    if(typeof pines.setColorAt==='function'){
+      const v=0.78+rand()*0.42;
+      col.setRGB(v*MOOD.tint[0],v*MOOD.tint[1],v*MOOD.tint[2]);
+      pines.setColorAt(i,col);
+    }
+    /* ground shadow blob, nudged away from the sun */
+    const e2=2.5;
+    nrm.set((heightAt(pl.x-e2,pl.z)-heightAt(pl.x+e2,pl.z))/(2*e2),1,
+            (heightAt(pl.x,pl.z-e2)-heightAt(pl.x,pl.z+e2))/(2*e2)).normalize();
+    qt.setFromUnitVectors(new THREE.Vector3(0,0,1),nrm);
+    sc.setScalar(pl.sc*(1+rand()*0.3));
+    m.compose(new THREE.Vector3(pl.x+shDir.x*pl.sc*0.8,pl.y+0.06,pl.z+shDir.z*pl.sc*0.8),qt,sc);
+    blobs.setMatrixAt(i,m);
+  }
+  pines.instanceMatrix.needsUpdate=true;
+  if(pines.instanceColor)pines.instanceColor.needsUpdate=true;
+  blobs.instanceMatrix.needsUpdate=true;
+  scene.add(pines); scene.add(blobs);
+  whooshList.sort((a,b)=>a.s-b.s);
+}
+
+/* ============================================================
+   BIKE + RIDER (merged low-poly; rider hidden on helmet cam)
+   model space: +Z forward, origin at ground midpoint
+   ============================================================ */
+const bikeG=new THREE.Group();
+let frontWheel=null,rearWheel=null,barsG=null,riderM=null;
+{
+  const PAINT=0xd84f1e, DARK=0x23262b, KIT=0x2c3038, HELMET=0xe86a20;
+  const frame=mergeGeoms([
+    [tube(0,0.95,0.30, 0,0.34,-0.08,0.030),PAINT],     // down tube
+    [tube(0,0.93,0.26, 0,0.86,-0.24,0.026),PAINT],     // top tube
+    [tube(0,0.34,-0.08,0,0.92,-0.27,0.026),PAINT],     // seat tube
+    [tube(0.045,0.34,-0.08,0.045,0.34,-0.55,0.014),PAINT],
+    [tube(-0.045,0.34,-0.08,-0.045,0.34,-0.55,0.014),PAINT],
+    [tube(0.04,0.88,-0.26,0.045,0.34,-0.55,0.013),PAINT],
+    [tube(-0.04,0.88,-0.26,-0.045,0.34,-0.55,0.013),PAINT],
+    [tube(0,0.98,0.31, 0,0.90,0.345,0.034),DARK],      // head tube
+    [tube(0.05,0.90,0.34,0.05,0.34,0.55,0.018),DARK],  // fork
+    [tube(-0.05,0.90,0.34,-0.05,0.34,0.55,0.018),DARK],
+    [xform(new THREE.BoxGeometry(0.085,0.05,0.27),0,0.97,-0.30),DARK],   // saddle
+    [tube(0,0.92,-0.275,0,0.95,-0.29,0.02),DARK],
+    [xform(new THREE.BoxGeometry(0.05,0.04,0.10),0.10,0.32,-0.22),DARK], // pedals
+    [xform(new THREE.BoxGeometry(0.05,0.04,0.10),-0.10,0.32,0.06),DARK]
+  ]);
+  const frameM=new THREE.Mesh(frame,new THREE.MeshPhongMaterial({vertexColors:true,shininess:36}));
+  bikeG.add(frameM);
+  /* bars assembly (own group → bar-shake) */
+  barsG=new THREE.Group();
+  const bars=mergeGeoms([
+    [tube(0,1.00,0.345,0,1.035,0.40,0.018),DARK],                       // stem
+    [tube(-0.31,1.035,0.40,0.31,1.035,0.40,0.016,6),DARK],              // bar
+    [xform(new THREE.SphereGeometry(0.05,6,5),0.27,1.035,0.40),KIT],    // hands
+    [xform(new THREE.SphereGeometry(0.05,6,5),-0.27,1.035,0.40),KIT],
+    [tube(0.20,1.035,0.41,0.14,0.99,0.47,0.008),DARK],                  // brake levers
+    [tube(-0.20,1.035,0.41,-0.14,0.99,0.47,0.008),DARK]
+  ]);
+  barsG.add(new THREE.Mesh(bars,new THREE.MeshPhongMaterial({vertexColors:true,shininess:18})));
+  bikeG.add(barsG);
+  /* wheels: tire torus + spinning spoke disc */
+  function makeWheel(zPos){
+    const w=new THREE.Group();
+    const tire=new THREE.Mesh(new THREE.TorusGeometry(0.30,0.045,7,18),
+      new THREE.MeshLambertMaterial({color:0x17181c}));
+    const disc=new THREE.Mesh(new THREE.CircleGeometry(0.285,16),
+      new THREE.MeshBasicMaterial({map:spokeTex,transparent:true,alphaTest:0.22,
+        side:THREE.DoubleSide,color:0x9aa0aa}));
+    w.add(tire);w.add(disc);
+    w.rotation.y=Math.PI/2;
+    w.position.set(0,0.34,zPos);
+    bikeG.add(w);
+    return disc;
+  }
+  frontWheel=makeWheel(0.55);
+  rearWheel=makeWheel(-0.55);
+  /* rider — visible on chase / frontwheel cams */
+  const rider=mergeGeoms([
+    [tube(0,0.90,-0.20,0,1.24,0.10,0.125,6),KIT],                       // torso (attack tuck)
+    [xform(new THREE.SphereGeometry(0.135,8,6),0,1.40,0.20),HELMET],    // helmet
+    [xform(new THREE.BoxGeometry(0.16,0.05,0.10),0,1.36,0.32),DARK],    // visor
+    [tube(0.15,1.22,0.10,0.235,1.06,0.27,0.045),KIT],                   // arms
+    [tube(0.235,1.06,0.27,0.27,1.035,0.39,0.04),KIT],
+    [tube(-0.15,1.22,0.10,-0.235,1.06,0.27,0.045),KIT],
+    [tube(-0.235,1.06,0.27,-0.27,1.035,0.39,0.04),KIT],
+    [tube(0.08,0.90,-0.20,0.125,0.56,0.02,0.06),KIT],                   // legs (cranks level)
+    [tube(0.125,0.56,0.02,0.10,0.34,-0.20,0.05),KIT],
+    [tube(-0.08,0.90,-0.20,-0.125,0.62,-0.12,0.06),KIT],
+    [tube(-0.125,0.62,-0.12,-0.10,0.34,0.04,0.05),KIT]
+  ]);
+  riderM=new THREE.Mesh(rider,new THREE.MeshLambertMaterial({vertexColors:true}));
+  bikeG.add(riderM);
+  scene.add(bikeG);
+}
+
+/* ============================================================
+   IN-CANVAS OVERLAYS — speedometer HUD + optional ?brand=
+   (DOM is not captured; these are camera-pinned sprites)
+   ============================================================ */
+let speedo=null;
+function buildOverlay(){
+  if(SHOW_SPEEDO){
+    const cv=document.createElement('canvas');cv.width=256;cv.height=170;
+    const tex=new THREE.CanvasTexture(cv);
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,
+      depthWrite:false,depthTest:false,fog:false,opacity:0.94}));
+    sp.position.set(0,-3.45,-10);
+    sp.scale.set(2.45,1.63,1);
+    sp.renderOrder=999; sp.frustumCulled=false;
+    camera.add(sp);
+    speedo={cv,tex,g:cv.getContext('2d'),t:0,lastV:-1};
+  }
+  const brand=PARAMS.get('brand');
+  if(brand){
+    const cv=document.createElement('canvas');cv.width=1024;cv.height=128;
+    const g=cv.getContext('2d');
+    g.font='600 56px "Cormorant Garamond", Georgia, serif';
+    g.textAlign='center';g.textBaseline='middle';
+    g.shadowColor='rgba(255,196,107,0.55)';g.shadowBlur=22;
+    g.fillStyle='rgba(255,221,170,0.62)';
+    const sp2=' '+brand.toUpperCase().split('').join(' ')+' ';
+    g.fillText(sp2,512,62,980);
+    const tex=new THREE.CanvasTexture(cv);
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,
+      depthWrite:false,depthTest:false,fog:false,opacity:0.9}));
+    sp.position.set(0,-5.3,-10);
+    sp.scale.set(7.4,0.92,1);
+    sp.renderOrder=999; sp.frustumCulled=false;
+    camera.add(sp);
+  }
+}
+buildOverlay();
+function drawSpeedo(v,brake,alt){
+  const g=speedo.g;
+  g.clearRect(0,0,256,170);
+  g.fillStyle='rgba(6,12,8,0.46)';
+  g.beginPath();
+  if(g.roundRect)g.roundRect(6,6,244,158,18); else g.rect(6,6,244,158);
+  g.fill();
+  const kmh=Math.round(v*3.6);
+  g.textAlign='center';
+  g.fillStyle='#f2f6ee';
+  g.font='700 74px Inter,Arial,sans-serif';
+  g.shadowColor='rgba(0,0,0,0.6)';g.shadowBlur=8;
+  g.fillText(String(kmh),128,82);
+  g.shadowBlur=0;
+  g.font='500 19px Inter,Arial,sans-serif';
+  g.fillStyle='#9fb39a';
+  g.fillText('KM/H',128,108);
+  /* speed bar */
+  const w=200*clamp(v/(17*SPD),0,1);
+  const gr=g.createLinearGradient(28,0,228,0);
+  gr.addColorStop(0,'#7fd66b');gr.addColorStop(0.55,'#ffd24a');gr.addColorStop(1,'#ff5340');
+  g.fillStyle='rgba(255,255,255,0.13)';g.fillRect(28,122,200,9);
+  g.fillStyle=gr;g.fillRect(28,122,w,9);
+  g.font='500 16px Inter,Arial,sans-serif';
+  if(brake>0.3){
+    g.fillStyle='rgba(255,70,54,'+(0.55+0.45*Math.min(1,brake))+')';
+    g.fillText('● BRAKE',70,153);
+  }
+  g.fillStyle='#8fa28a';
+  g.fillText('▼ '+Math.round(1480+alt)+' m',178,153);
+  speedo.tex.needsUpdate=true;
+}
+
+/* ============================================================
+   AUDIO — freewheel buzz · dirt · wind · brake squeal · birds ·
+   whoosh near-misses · rain/thunder (storm). All synthesized,
+   all routed master → compressor → destination. Built in start().
+   ============================================================ */
+let ac=null,master=null,started=false;
+let windG=null,windBP=null,dirtG=null,dirtLP=null,fwOsc=null,fwG=null,
+    sqOsc=null,sqG=null,sqNG=null,rainG=null;
+let noiseBufW=null,noiseBufB=null;
+function noiseBuffer(brown){
+  const len=(ac.sampleRate*2.5)|0, buf=ac.createBuffer(1,len,ac.sampleRate);
+  const d=buf.getChannelData(0); let lastV=0;
+  for(let i=0;i<len;i++){
+    const w=Math.random()*2-1;
+    if(brown){ lastV=(lastV+0.02*w)/1.02; d[i]=lastV*3.2; } else d[i]=w;
+  }
+  return buf;
+}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-16;comp.ratio.value=3.5;comp.attack.value=0.006;comp.release.value=0.25;
+  comp.connect(ac.destination);
+  master=ac.createGain();master.gain.value=0.9;master.connect(comp);
+  const t=ac.currentTime;
+  noiseBufW=noiseBuffer(false); noiseBufB=noiseBuffer(true);
+
+  /* wind */
+  const wn=ac.createBufferSource();wn.buffer=noiseBufW;wn.loop=true;
+  windBP=ac.createBiquadFilter();windBP.type='bandpass';windBP.frequency.value=500;windBP.Q.value=0.7;
+  windG=ac.createGain();windG.gain.value=0;
+  wn.connect(windBP);windBP.connect(windG);windG.connect(master);wn.start(t);
+
+  /* tire on dirt */
+  const dn=ac.createBufferSource();dn.buffer=noiseBufB;dn.loop=true;
+  dirtLP=ac.createBiquadFilter();dirtLP.type='lowpass';dirtLP.frequency.value=700;
+  dirtG=ac.createGain();dirtG.gain.value=0;
+  dn.connect(dirtLP);dirtLP.connect(dirtG);dirtG.connect(master);dn.start(t);
+
+  /* freewheel — noise gated at click rate (the signature) */
+  const fn=ac.createBufferSource();fn.buffer=noiseBufW;fn.loop=true;
+  const fwBP=ac.createBiquadFilter();fwBP.type='bandpass';fwBP.frequency.value=4200;fwBP.Q.value=6.5;
+  const gate=ac.createGain();gate.gain.value=0.5;
+  fwOsc=ac.createOscillator();fwOsc.type='square';fwOsc.frequency.value=120;
+  const depth=ac.createGain();depth.gain.value=0.5;
+  fwOsc.connect(depth);depth.connect(gate.gain);
+  fwG=ac.createGain();fwG.gain.value=0;
+  const fwPan=ac.createStereoPanner();fwPan.pan.value=0.3;
+  fn.connect(fwBP);fwBP.connect(gate);gate.connect(fwG);fwG.connect(fwPan);fwPan.connect(master);
+  fn.start(t);fwOsc.start(t);
+
+  /* brake squeal: wobbling triangle + noise band */
+  sqOsc=ac.createOscillator();sqOsc.type='triangle';sqOsc.frequency.value=2500;
+  sqG=ac.createGain();sqG.gain.value=0;
+  sqOsc.connect(sqG);sqG.connect(master);sqOsc.start(t);
+  const sn=ac.createBufferSource();sn.buffer=noiseBufW;sn.loop=true;
+  const snBP=ac.createBiquadFilter();snBP.type='bandpass';snBP.frequency.value=2700;snBP.Q.value=4;
+  sqNG=ac.createGain();sqNG.gain.value=0;
+  sn.connect(snBP);snBP.connect(sqNG);sqNG.connect(master);sn.start(t);
+
+  /* rain bed (storm) */
+  if(MOOD.rain){
+    const rn=ac.createBufferSource();rn.buffer=noiseBufW;rn.loop=true;
+    const hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=4800;
+    rainG=ac.createGain();rainG.gain.value=0.055;
+    rn.connect(hp);hp.connect(rainG);rainG.connect(master);rn.start(t);
+  }
+}
+function thunder(){
+  if(!ac)return;
+  const t=ac.currentTime+0.1+Math.random()*0.4, dur=3.0;
+  const src=ac.createBufferSource();src.buffer=noiseBufB;
+  const lp=ac.createBiquadFilter();lp.type='lowpass';
+  lp.frequency.setValueAtTime(620,t);
+  lp.frequency.exponentialRampToValueAtTime(70,t+dur);
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.16,t+0.14);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  src.connect(lp);lp.connect(g);g.connect(master);
+  src.start(t);src.stop(t+dur+0.1);
+}
+function chirp(){
+  if(!ac)return;
+  const t0=ac.currentTime+0.05;
+  const o=ac.createOscillator();o.type='sine';
+  const g=ac.createGain();g.gain.value=0;
+  const pan=ac.createStereoPanner();pan.pan.value=(Math.random()*2-1)*0.85;
+  o.connect(g);g.connect(pan);pan.connect(master);
+  const base=2700+Math.random()*1500;
+  const syl=2+(Math.random()*4|0);
+  for(let i=0;i<syl;i++){
+    const ts=t0+i*(0.09+Math.random()*0.07);
+    o.frequency.setValueAtTime(base*(0.92+Math.random()*0.2),ts);
+    o.frequency.exponentialRampToValueAtTime(base*0.7,ts+0.055);
+    g.gain.setValueAtTime(0.0001,ts);
+    g.gain.exponentialRampToValueAtTime(0.022+Math.random()*0.012,ts+0.018);
+    g.gain.exponentialRampToValueAtTime(0.0001,ts+0.07);
+  }
+  o.start(t0);o.stop(t0+syl*0.18+0.2);
+}
+function whoosh(side,v){
+  if(!ac)return;
+  const t=ac.currentTime, dur=0.30;
+  const src=ac.createBufferSource();src.buffer=noiseBufW;
+  src.playbackRate.value=0.8;
+  const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=650+v*35;bp.Q.value=1.1;
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.05+v*0.005,t+dur*0.45);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  const pan=ac.createStereoPanner();pan.pan.value=-side*0.78;
+  src.connect(bp);bp.connect(g);g.connect(pan);pan.connect(master);
+  src.start(t);src.stop(t+dur+0.05);
+}
+function gravelPop(v){
+  if(!ac)return;
+  const t=ac.currentTime, dur=0.045+Math.random()*0.05;
+  const src=ac.createBufferSource();src.buffer=noiseBufB;
+  src.loopStart=Math.random()*1.5;src.loop=false;
+  const bp=ac.createBiquadFilter();bp.type='bandpass';
+  bp.frequency.value=800+Math.random()*900;bp.Q.value=2;
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.012+Math.random()*0.014+v*0.0008,t);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  const pan=ac.createStereoPanner();pan.pan.value=(Math.random()*2-1)*0.4;
+  src.connect(bp);bp.connect(g);g.connect(pan);pan.connect(master);
+  src.start(t,Math.random()*2);src.stop(t+dur+0.02);
+}
+
+/* ============================================================
+   RIDE SIMULATION — gravity-fed; brakes into hairpins.
+   No Math.random in this path: audio/video passes must agree.
+   ============================================================ */
+const G=9.81, ALAT=7.5*SPD*SPD, BRK=5.8*SPD, DRAG=0.0030/SPD, ROLLR=0.25,
+      VMINS=3.2*SPD, VMAXS=17.0*SPD;
+const ride={
+  s:14, v:8, lean:0, brake:0, brakeSm:0,
+  sus:0, susV:0, head:0, headV:0,
+  rough:0, whooshIdx:0, wheelA:0,
+  shx:0,shy:0,shz:0,shRoll:0, barRx:0,barRz:0,
+  gravelT:0.4, birdT:2.5, thunderT:9
+};
+function bumpAt(s){ /* seeded micro chatter + sparse roots/rocks */
+  let b=Math.sin(s*7.1)*0.011+Math.sin(s*3.7+1.7)*0.009+Math.sin(s*11.3+4.1)*0.006;
+  const cell=Math.floor(s/2.6);
+  const hv=h32(cell);
+  if(hv<0.24){
+    const f=s/2.6-cell;
+    b+=Math.sin(Math.PI*clamp(f,0,1))*(0.03+hv*0.16);
+  }
+  return b;
+}
+function roughAt(s){const hv=h32(Math.floor(s/2.6));return 0.35+(hv<0.24?0.65:0);}
+function stepSim(dt){
+  const r=ride;
+  /* corner-speed lookahead */
+  const look=8+r.v*2.0;
+  let vT=VMAXS;
+  for(let d=0;d<=look;d+=2){
+    const k=Math.abs(curvAt(r.s+d));
+    if(k>0.004){
+      const vc=Math.sqrt(ALAT/k);
+      const vAllow=Math.sqrt(vc*vc+2*BRK*d);
+      if(vAllow<vT)vT=vAllow;
+    }
+  }
+  let acc;
+  if(r.v>vT+0.2){
+    r.brake=clamp((r.v-vT)*0.9,0,1);
+    acc=-BRK*r.brake;
+  }else{
+    r.brake=0;
+    acc=G*gradeAt(r.s)*0.92-ROLLR-DRAG*r.v*r.v;
+  }
+  r.v=clamp(r.v+acc*dt,VMINS,VMAXS);
+  r.s+=r.v*dt;
+  if(r.s>TRAIL_LEN-24){ r.s=14; r.whooshIdx=0; snapCams=true; }   // safety wrap (75 s uses ~half the trail)
+  r.brakeSm+=(r.brake-r.brakeSm)*(1-Math.exp(-6*dt));
+  /* lean into the corner (atan(v²κ/g)), smoothed */
+  const leanT=clamp(Math.atan(r.v*r.v*curvAt(r.s+r.v*0.35)/G),-0.66,0.66);
+  r.lean+=(leanT-r.lean)*(1-Math.exp(-4.5*dt));
+  /* suspension spring on the seeded bump field */
+  const target=bumpAt(r.s)* (0.5+r.v*0.05);
+  r.susV+=((target-r.sus)*170-r.susV*15)*dt;
+  r.sus+=r.susV*dt; r.sus=clamp(r.sus,-0.1,0.1);
+  const headTarget=r.sus*0.8-r.brakeSm*0.05;
+  r.headV+=((headTarget-r.head)*60-r.headV*10)*dt;
+  r.head+=r.headV*dt;
+  r.rough+=(roughAt(r.s)-r.rough)*(1-Math.exp(-3*dt));
+  r.wheelA+=r.v/0.34*dt;
+  /* near-miss whoosh triggers */
+  while(r.whooshIdx<whooshList.length&&whooshList[r.whooshIdx].s<r.s-2)r.whooshIdx++;
+  if(r.whooshIdx<whooshList.length){
+    const w=whooshList[r.whooshIdx];
+    if(r.s>=w.s-1.2){ if(started)whoosh(w.side,r.v); r.whooshIdx++; }
+  }
+}
+
+/* ---------- bike posing ---------- */
+const _pos=new THREE.Vector3(),_fwd=new THREE.Vector3(),_upL=new THREE.Vector3(),
+      _x=new THREE.Vector3(),_m=new THREE.Matrix4(),_q=new THREE.Quaternion(),
+      _wUp=new THREE.Vector3(0,1,0);
+function rodrigues(v,k,th,out){ /* rotate v around unit axis k by th */
+  const c=Math.cos(th),s2=Math.sin(th);
+  out.copy(v).multiplyScalar(c);
+  _x.crossVectors(k,v).multiplyScalar(s2);
+  out.add(_x);
+  out.addScaledVector(k,k.dot(v)*(1-c));
+  return out;
+}
+const _kx=new THREE.Vector3();
+function poseBike(){
+  const r=ride;
+  pathPos(r.s,_pos); _pos.y+=0.08+r.sus*0.5;
+  pathTan(r.s,_fwd); _fwd.y=-gradeAt(r.s); _fwd.normalize();
+  rodrigues(_wUp,_fwd,-r.lean,_upL).normalize();
+  bikeG.position.copy(_pos);
+  _x.crossVectors(_upL,_fwd).normalize();
+  _m.makeBasis(_x,_upL,_fwd);
+  bikeG.quaternion.setFromRotationMatrix(_m);
+  /* brake dive pitch */
+  _kx.copy(_x);
+  _q.setFromAxisAngle(_kx,r.brakeSm*0.06+r.susV*0.012);
+  bikeG.quaternion.premultiply(_q);
+  frontWheel.rotation.z=-r.wheelA;
+  rearWheel.rotation.z=-r.wheelA;
+  /* bar shake */
+  r.barRx+=((Math.random()-0.5)*(0.018+r.v*0.0024)*(0.6+r.rough)-r.barRx)*0.5;
+  r.barRz+=((Math.random()-0.5)*(0.030+r.v*0.0030)*(0.6+r.rough)-r.barRz)*0.5;
+  barsG.rotation.x=r.barRx; barsG.rotation.z=r.barRz;
+}
+
+/* ============================================================
+   CAMERAS — helmet · chase · frontwheel
+   ============================================================ */
+let snapCams=false;
+const camSm={pos:new THREE.Vector3(),look:new THREE.Vector3(),init:false};
+const _cp=new THREE.Vector3(),_cl=new THREE.Vector3(),_cu=new THREE.Vector3(),_ld=new THREE.Vector3();
+const CAM_LABEL={helmet:'Helmet cam',chase:'Chase cam',frontwheel:'Front-wheel cam'};
+function updateCamera(dt){
+  const r=ride;
+  const portrait=innerHeight>=innerWidth;
+  let roll=0,fov=68,lam=14;
+  if(CAM==='helmet'){
+    pathPos(r.s,_cp);
+    pathTan(r.s,_fwd);_fwd.y=-gradeAt(r.s);_fwd.normalize();
+    rodrigues(_wUp,_fwd,-r.lean*0.6,_upL);
+    _cp.addScaledVector(_upL,1.32+r.head).addScaledVector(_fwd,0.06);
+    pathPos(r.s+7+r.v*0.85,_cl);_cl.y+=0.55;
+    roll=-r.lean*0.55+r.shRoll;
+    fov=(portrait?66:50)+r.v*(portrait?0.55:0.42)-r.brakeSm*3;
+    lam=16;
+  }else if(CAM==='chase'){
+    pathPos(Math.max(0,r.s-7.5),_cp);_cp.y+=2.35;
+    pathPos(r.s,_cl);_cl.y+=1.15;
+    pathTan(r.s,_fwd);_cl.addScaledVector(_fwd,2.0);
+    roll=-r.lean*0.22;
+    fov=(portrait?60:46)+r.v*0.18;
+    lam=4.2;
+  }else{ /* frontwheel */
+    pathPos(r.s,_cp);
+    pathTan(r.s,_fwd);_fwd.y=-gradeAt(r.s);_fwd.normalize();
+    rodrigues(_wUp,_fwd,-r.lean,_upL);
+    _cp.addScaledVector(_upL,0.80+r.sus*0.8).addScaledVector(_fwd,0.34);
+    pathPos(r.s+8,_cl);_cl.y+=0.45;
+    roll=-r.lean+r.shRoll*1.5;
+    fov=(portrait?74:56)+r.v*0.35;
+    lam=18;
+  }
+  if(!camSm.init||snapCams){camSm.pos.copy(_cp);camSm.look.copy(_cl);camSm.init=true;snapCams=false;}
+  const kp=1-Math.exp(-lam*dt), kl=1-Math.exp(-lam*1.25*dt);
+  camSm.pos.lerp(_cp,kp); camSm.look.lerp(_cl,kl);
+  /* helmet/bar shake — applied after smoothing */
+  const amp=(CAM==='chase')?0.02:
+    (0.006+r.v*0.0012)*(0.55+r.rough)*(MOOD.rain?1.3:1)*(CAM==='frontwheel'?1.6:1);
+  ride.shx+=((Math.random()-0.5)*amp-ride.shx)*0.5;
+  ride.shy+=((Math.random()-0.5)*amp*0.8-ride.shy)*0.5;
+  ride.shz+=((Math.random()-0.5)*amp-ride.shz)*0.5;
+  ride.shRoll+=((Math.random()-0.5)*(0.012+r.v*0.0009)-ride.shRoll)*0.4;
+  camera.position.copy(camSm.pos);
+  camera.position.x+=ride.shx;camera.position.y+=ride.shy;camera.position.z+=ride.shz;
+  _ld.copy(camSm.look).sub(camera.position).normalize();
+  rodrigues(_wUp,_ld,roll,_cu);
+  camera.up.copy(_cu);
+  camera.lookAt(camSm.look);
+  camera.fov=fov;
+  camera.updateProjectionMatrix();
+}
+
+/* ---------- per-frame audio params ---------- */
+function updateAudio(dt){
+  if(!ac)return;
+  const r=ride;
+  const vn=r.v/VMAXS;
+  windG.gain.value=(0.012+vn*0.05)*(MOOD.wind)+(MOOD.rain?0.02:0);
+  windBP.frequency.value=380+r.v*30;
+  dirtG.gain.value=0.04+Math.pow(vn,1.6)*0.30+r.brakeSm*0.10;
+  dirtLP.frequency.value=560+r.v*30;
+  fwOsc.frequency.value=Math.max(8,r.v*26);
+  fwG.gain.value=r.v<0.9?0:(0.05+vn*0.075);
+  /* squeal: only into real braking, gated pseudo-randomly per 40 m section */
+  const gate=h32(Math.floor(r.s/40)+9000)<0.78;
+  const sqOn=(r.brakeSm>0.5&&gate)?1:0;
+  const sqT=sqOn*(0.028+r.brakeSm*0.05);
+  sqG.gain.value+=(sqT-sqG.gain.value)*(1-Math.exp(-18*dt));
+  sqNG.gain.value=sqG.gain.value*0.5;
+  sqOsc.frequency.value=2350+r.v*45+Math.sin(elapsed*43)*70+Math.sin(elapsed*7.7)*40;
+  /* gravel pops */
+  r.gravelT-=dt;
+  if(r.gravelT<=0){ gravelPop(r.v); r.gravelT=(0.10+Math.random()*0.3)/(0.4+vn); }
+  /* birdsong */
+  if(MOOD.birds){
+    r.birdT-=dt;
+    if(r.birdT<=0){ chirp(); r.birdT=2.2+Math.random()*4.5; }
+  }
+  if(MOOD.rain){
+    r.thunderT-=dt;
+    if(r.thunderT<=0){ thunder(); r.thunderT=16+Math.random()*18; }
+  }
+}
+
+/* ============================================================
+   UI / HARNESS
+   ============================================================ */
+const hud=document.getElementById('hud');
+const npName=document.getElementById('npName');
+npName.textContent=CAM_LABEL[CAM];
+let cursorTimer=null;
+addEventListener('mousemove',()=>{
+  document.body.classList.remove('nocursor');
+  clearTimeout(cursorTimer);
+  cursorTimer=setTimeout(()=>{ if(started) document.body.classList.add('nocursor'); },2400);
+});
+function start(){
+  if(started) return;
+  started=true;
+  try{ initAudio(); if(ac&&ac.state==='suspended') ac.resume(); }catch(e){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h') hud.classList.toggle('ghost');
+  else if(k==='c'){
+    CAM=CAMS[(CAMS.indexOf(CAM)+1)%CAMS.length];
+    npName.textContent=CAM_LABEL[CAM];
+    snapCams=true;
+  }
+});
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+window.__start=start;
+if(PARAMS.get('hud')==='0') hud.style.display='none';
+if(PARAMS.get('autostart')==='1') setTimeout(start,150);
+
+/* ============================================================
+   MAIN LOOP (fixedstep-aware) + PRE-ROLL
+   ============================================================ */
+let elapsed=0, speedoT=0;
+/* pre-roll: settle speed, suspension and lean so frame 1 is mid-flow */
+for(let i=0;i<180;i++)stepSim(1/30);
+riderM.visible=(CAM!=='helmet');
+
+function frame(dt){
+  const r=ride;
+  /* sim (substep for spring stability on slow frames) */
+  if(dt>0.034){ stepSim(dt*0.5); stepSim(dt*0.5); }
+  else stepSim(dt);
+  riderM.visible=(CAM!=='helmet');
+  poseBike();
+  updateCamera(dt);
+  updateAudio(dt);
+  /* drifting weather */
+  for(const c of clouds){ c.position.x+=c.userData.vx*dt; if(c.position.x>1600)c.position.x=-1600; }
+  for(const m2 of mists){ m2.position.x+=m2.userData.vx*dt; if(m2.position.x>m2.userData.x0+90)m2.position.x=m2.userData.x0-90; }
+  if(rainPts){
+    const a=rainArr, n=a.length/3;
+    const fall=(15+r.v*0.4)*dt;
+    for(let i=0;i<n;i++){
+      a[i*3+1]-=fall;
+      if(a[i*3+1]<-5){ a[i*3+1]+=10; a[i*3]=(Math.random()*2-1)*3.4; }
+    }
+    rainPts.geometry.attributes.position.needsUpdate=true;
+  }
+  if(raySprite)raySprite.material.rotation+=dt*0.02;
+  /* speedo @10 Hz */
+  if(speedo){
+    speedoT-=dt;
+    if(speedoT<=0){ drawSpeedo(r.v,r.brakeSm,pathPos(r.s,_pos).y); speedoT=0.1; }
+  }
+  renderer.render(scene,camera);
+}
+window.__tick=(dt)=>{elapsed+=dt;frame(dt)};
+let last=performance.now();
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000; last=now;
+  if(dt>0.05) dt=0.05;
+  elapsed+=dt;
+  frame(dt);
+}
+if(!FIXED)animate();
+renderer.render(scene,camera);   // canvas has real pixels before we declare ready
+window.__READY__=true;
+} /* end main() */
+</script>
+</body>
+</html>

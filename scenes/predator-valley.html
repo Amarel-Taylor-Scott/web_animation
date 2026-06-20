@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Predator Valley</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#0d1210}
+  body{font-family:'Inter',sans-serif;color:#e8e6dc;cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(16,24,18,.42), rgba(4,7,5,.8) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(30px,5.8vw,78px);letter-spacing:.28em;text-indent:.28em;
+    background:linear-gradient(180deg,#fff 18%,#e8a868 55%,#9a5a28);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(232,168,104,.22));
+  }
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:#8a958a;letter-spacing:.12em}
+  #boot .start{margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:#e8a868;animation:pulse 2.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5a655a;white-space:nowrap}
+  #keys span{color:#8a958a}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center, transparent 55%, rgba(2,4,3,.6) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div id="keys"><span>H</span>&nbsp;hide</div>
+</div>
+<div id="boot">
+  <h1>PREDATOR&nbsp;VALLEY</h1>
+  <div class="sub">rabbits, foxes, and the oldest equation in ecology — watch the waves chase each other</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+
+<script>
+/* ============================================================
+   PREDATOR VALLEY — Lotka–Volterra, lived in (2D canvas).
+     dR/dt = αR − βRF        dF/dt = δRF − γF
+   The meadow shows the populations as actual rabbits and foxes;
+   the chart draws both waves; a phase portrait orbits top-right;
+   peak detection fires the explainer captions.
+   ?t0=SECONDS ?labels=0 ?autostart=1 ?seed=N ?hud=0 ?brand=
+   ============================================================ */
+const PARAMS=new URLSearchParams(location.search);
+(function(){
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;'+
+    "font-family:'Cormorant Garamond',serif;font-weight:600;"+
+    'font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;'+
+    'color:rgba(232,190,140,.5);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(232,168,104,.3)';
+  document.body.appendChild(b);
+})();
+function showFatal(title,msg){
+  window.__FATAL__=title;
+  document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;'+
+    'justify-content:center;background:#0d1210;color:#e8e6dc;font-family:Inter,sans-serif;'+
+    'text-align:center;padding:32px">'+title+'<br>'+msg+'</div>';
+}
+const T0=PARAMS.has('t0')?Math.max(0,parseFloat(PARAMS.get('t0'))||0):0;
+const LABELS=PARAMS.get('labels')!=='0';
+function smooth(a,b,x){x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x);}
+function lerp(a,b,x){return a+(b-a)*x;}
+
+/* ---------- the equations ---------- */
+const AL=0.45,BE=0.025,GA=0.35,DE=0.010;   // ~16s cycles, eq R=35 F=18
+const sim={R:62,F:7,t:0,hist:[],phase:[],
+  lastdR:1,lastdF:1,event:null,eventT:-99};
+function stepODE(dt){
+  // RK2 midpoint, dt small
+  const f=(R,F)=>[AL*R-BE*R*F, DE*R*F-GA*F];
+  const k1=f(sim.R,sim.F);
+  const k2=f(sim.R+k1[0]*dt/2,sim.F+k1[1]*dt/2);
+  const dR=k2[0],dF=k2[1];
+  sim.R=Math.max(1.5,sim.R+dR*dt);
+  sim.F=Math.max(1.2,sim.F+dF*dt);
+  sim.t+=dt;
+  // peak / trough events for the captions
+  if(sim.t-sim.eventT>3.5){
+    if(sim.lastdR>0&&dR<=0&&sim.R>40)setEvent('boom');
+    else if(sim.lastdF>0&&dF<=0&&sim.F>20)setEvent('feast');
+    else if(sim.lastdR<0&&dR>=0&&sim.R<22)setEvent('scarce');
+    else if(sim.lastdF<0&&dF>=0&&sim.F<12)setEvent('return');
+  }
+  sim.lastdR=dR;sim.lastdF=dF;
+}
+function setEvent(kind){sim.event=kind;sim.eventT=sim.t;}
+const EVENT_TEXT={
+  boom:['the rabbit boom','grass for everyone — for now'],
+  feast:['the foxes feast','plenty below means plenty above, a beat later'],
+  scarce:['the rabbits grow scarce','too many hunters; the meadow goes quiet'],
+  return:['the foxes go hungry','and so, in time, the rabbits return'],
+};
+function record(){
+  sim.hist.push({t:sim.t,R:sim.R,F:sim.F});
+  while(sim.hist.length&&sim.hist[0].t<sim.t-46)sim.hist.shift();
+  sim.phase.push({R:sim.R,F:sim.F});
+  if(sim.phase.length>900)sim.phase.shift();
+}
+/* warm to T0 deterministically */
+{const dt=1/60;let acc=0;
+ while(sim.t<T0){stepODE(dt);acc+=dt;if(acc>=0.1){record();acc=0;}}}
+
+/* ============================================================
+   AUDIO — meadow wind, birdsong ∝ rabbits, fox yips on peaks
+   ============================================================ */
+let ac=null,master=null,started=false;
+const aud={};
+function noiseBuffer(brown){
+  const len=ac.sampleRate*2.5,buf=ac.createBuffer(1,len,ac.sampleRate);
+  const d=buf.getChannelData(0); let lastV=0;
+  for(let i=0;i<len;i++){
+    const w=Math.random()*2-1;
+    if(brown){ lastV=(lastV+0.02*w)/1.02; d[i]=lastV*3.5; } else d[i]=w;
+  }
+  return buf;
+}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-18;comp.ratio.value=3.5;comp.connect(ac.destination);
+  master=ac.createGain();master.gain.value=0.9;master.connect(comp);
+  const src=ac.createBufferSource();src.buffer=noiseBuffer(false);src.loop=true;
+  const f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=480;f.Q.value=0.5;
+  aud.windG=ac.createGain();aud.windG.gain.value=0.05;
+  src.connect(f);f.connect(aud.windG);aud.windG.connect(master);src.start(ac.currentTime);
+  for(const [fr,g2] of [[110,0.03],[165,0.02]]){
+    const o=ac.createOscillator();o.type='sine';o.frequency.value=fr;
+    const og=ac.createGain();og.gain.value=g2;
+    const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=380;
+    o.connect(og);og.connect(lp);lp.connect(master);o.start(ac.currentTime);
+  }
+}
+function chirp(){
+  if(!ac||!started)return;
+  const t=ac.currentTime,f0=1900+Math.random()*1600;
+  const o=ac.createOscillator();o.type='sine';
+  o.frequency.setValueAtTime(f0,t);
+  o.frequency.exponentialRampToValueAtTime(f0*1.3,t+0.05);
+  o.frequency.exponentialRampToValueAtTime(f0*0.85,t+0.12);
+  const g2=ac.createGain();
+  g2.gain.setValueAtTime(0.0001,t);
+  g2.gain.exponentialRampToValueAtTime(0.028,t+0.01);
+  g2.gain.exponentialRampToValueAtTime(0.0001,t+0.14);
+  const p=ac.createStereoPanner();p.pan.value=(Math.random()*2-1)*0.8;
+  o.connect(g2);g2.connect(p);p.connect(master);o.start(t);o.stop(t+0.16);
+}
+function yip(){
+  if(!ac||!started)return;
+  const t=ac.currentTime;
+  for(const d2 of [0,0.16]){
+    const o=ac.createOscillator();o.type='sawtooth';
+    o.frequency.setValueAtTime(820,t+d2);
+    o.frequency.exponentialRampToValueAtTime(420,t+d2+0.12);
+    const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=1400;
+    const g2=ac.createGain();
+    g2.gain.setValueAtTime(0.0001,t+d2);
+    g2.gain.exponentialRampToValueAtTime(0.035,t+d2+0.015);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+d2+0.14);
+    o.connect(lp);lp.connect(g2);g2.connect(master);o.start(t+d2);o.stop(t+d2+0.16);
+  }
+}
+
+/* ============================================================
+   RENDER
+   ============================================================ */
+const cv=document.createElement('canvas');document.body.appendChild(cv);
+const g=cv.getContext('2d');
+if(!g){showFatal('NO 2D CANVAS','This browser refused a 2D context.');}
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio,1.5);W=innerWidth;H=innerHeight;
+  cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';}
+resize();addEventListener('resize',resize);
+
+/* creature pools — slot i visible while i<count, with fade */
+let a0=88;const rr=()=>{a0|=0;a0=a0+0x6D2B79F5|0;let t=Math.imul(a0^a0>>>15,1|a0);
+  t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+const RABBITS=[],FOXES=[],TREES=[];
+for(let i=0;i<42;i++)RABBITS.push({u:0.04+rr()*0.92,v:rr(),ph:rr()*7,vis:0,hop:rr()*7});
+for(let i=0;i<13;i++)FOXES.push({u:0.06+rr()*0.88,v:rr(),ph:rr()*7,vis:0,dir:rr()<0.5?1:-1,sp:0.008+rr()*0.012});
+for(let i=0;i<14;i++)TREES.push({u:rr(),s:0.035+rr()*0.04,pine:rr()<0.5,ph:rr()*7});
+TREES.sort((q,b)=>q.u-b.u);
+
+function meadowY(u,v,top,bot){ // v 0..1 depth into meadow
+  return lerp(top,bot,v)+Math.sin(u*9+v*4)*H*0.004;
+}
+function drawRabbit(x,y,s,vis,t,hop){
+  const j=Math.abs(Math.sin(t*4.5+hop))* s*0.5*(Math.sin(t*0.9+hop)>0.4?1:0.12);
+  g.globalAlpha=vis;
+  g.fillStyle='#e8e4da';
+  g.beginPath();g.ellipse(x,y-j,s*0.85,s*0.6,0,0,7);g.fill();           // body
+  g.beginPath();g.arc(x+s*0.7,y-j-s*0.32,s*0.4,0,7);g.fill();          // head
+  g.beginPath();g.ellipse(x+s*0.62,y-j-s*0.85,s*0.12,s*0.42,-0.2,0,7);g.fill(); // ears
+  g.beginPath();g.ellipse(x+s*0.85,y-j-s*0.82,s*0.12,s*0.40,0.25,0,7);g.fill();
+  g.beginPath();g.arc(x-s*0.8,y-j-s*0.1,s*0.18,0,7);g.fill();          // tail
+  g.globalAlpha=1;
+}
+function drawFox(x,y,s,vis,t,ph,dir){
+  g.globalAlpha=vis;
+  g.save();g.translate(x,y);g.scale(dir,1);
+  const lope=Math.sin(t*3+ph)*s*0.08;
+  g.fillStyle='#c8763a';
+  g.beginPath();g.ellipse(0,-s*0.35+lope,s*1.05,s*0.42,0,0,7);g.fill();  // body
+  g.beginPath();g.arc(s*0.95,-s*0.55+lope,s*0.34,0,7);g.fill();          // head
+  g.beginPath();g.moveTo(s*1.1,-s*0.78+lope);g.lineTo(s*1.32,-s*1.12+lope);g.lineTo(s*1.36,-s*0.66+lope);g.closePath();g.fill(); // ear
+  g.beginPath();g.moveTo(s*1.22,-s*0.5+lope);g.lineTo(s*1.62,-s*0.4+lope);g.lineTo(s*1.2,-s*0.32+lope);g.closePath();g.fill();   // snout
+  // tail with white tip
+  g.beginPath();g.ellipse(-s*1.15,-s*0.5+lope+Math.sin(t*2+ph)*s*0.1,s*0.6,s*0.22,-0.3,0,7);g.fill();
+  g.fillStyle='#ece6da';
+  g.beginPath();g.arc(-s*1.62,-s*0.62+lope+Math.sin(t*2+ph)*s*0.1,s*0.16,0,7);g.fill();
+  g.fillStyle='#9a5526';
+  g.fillRect(-s*0.55,-s*0.05+lope,s*0.16,s*0.45);                        // legs
+  g.fillRect(s*0.35,-s*0.05+lope,s*0.16,s*0.45);
+  g.restore();g.globalAlpha=1;
+}
+function draw(t,dt){
+  g.setTransform(DPR,0,0,DPR,0,0);
+  g.fillStyle='#0d1210';g.fillRect(0,0,W,H); // full clear — caption strip lives between panels
+  const portrait=H>W;
+  const skyB=H*0.16, forestB=H*0.27, meadowB=portrait?H*0.56:H*0.60;
+  const chartT=portrait?H*0.62:H*0.66, chartB=portrait?H*0.92:H*0.92;
+  /* sky */
+  const day=0.65+0.35*Math.sin(t*0.05);
+  const sky=g.createLinearGradient(0,0,0,skyB*1.4);
+  sky.addColorStop(0,'rgba('+(40+90*day|0)+','+(70+90*day|0)+','+(110+80*day|0)+',1)');
+  sky.addColorStop(1,'rgba('+(150+70*day|0)+','+(160+50*day|0)+','+(120+40*day|0)+',1)');
+  g.fillStyle=sky;g.fillRect(0,0,W,skyB*1.6);
+  /* forest band */
+  g.fillStyle='#22382a';
+  g.beginPath();g.moveTo(0,forestB);
+  for(let x=0;x<=1;x+=0.02)g.lineTo(x*W,forestB-H*(0.02+0.015*Math.sin(x*17+2)));
+  g.lineTo(W,0);g.lineTo(0,0);g.closePath();g.fill();
+  g.fillStyle='#1a2c20';
+  g.beginPath();g.moveTo(0,forestB);
+  for(let x=0;x<=1;x+=0.02)g.lineTo(x*W,forestB-H*(0.045+0.02*Math.sin(x*11)));
+  g.lineTo(W,forestB-H*0.02);g.lineTo(W,forestB);g.closePath();g.fill();
+  for(const tr of TREES){
+    const x=tr.u*W,s=tr.s*H,sway=Math.sin(t*0.8+tr.ph)*s*0.04;
+    g.fillStyle='#16241b';
+    if(tr.pine){g.beginPath();g.moveTo(x-s*0.5,forestB);g.lineTo(x+s*0.5,forestB);
+      g.lineTo(x+sway,forestB-s*1.5);g.closePath();g.fill();}
+    else{g.beginPath();g.arc(x+sway,forestB-s*0.8,s*0.6,0,7);g.fill();}
+  }
+  /* meadow */
+  const med=g.createLinearGradient(0,forestB,0,meadowB);
+  med.addColorStop(0,'#3f6a3a');med.addColorStop(1,'#5d8a4a');
+  g.fillStyle=med;g.fillRect(0,forestB,W,meadowB-forestB+2);
+  g.strokeStyle='rgba(40,70,40,0.35)';g.lineWidth=1;
+  for(let i=0;i<26;i++){
+    const u=(i*0.04+0.01),x=u*W;
+    g.beginPath();g.moveTo(x,meadowY(u,0.2,forestB,meadowB));
+    g.quadraticCurveTo(x+Math.sin(t*1.5+i)*3,meadowY(u,0.5,forestB,meadowB)-H*0.012,
+      x+Math.sin(t*1.5+i)*5,meadowY(u,0.85,forestB,meadowB)-H*0.02);
+    g.stroke();
+  }
+  /* creatures — counts follow the equations */
+  const rabbitN=Math.max(0,Math.min(RABBITS.length,Math.round(sim.R*0.55)));
+  const foxN=Math.max(0,Math.min(FOXES.length,Math.round(sim.F*0.45)));
+  RABBITS.forEach((r2,i)=>{
+    r2.vis+=((i<rabbitN?1:0)-r2.vis)*Math.min(1,dt*2.2);
+    if(r2.vis<0.02)return;
+    const y=meadowY(r2.u,r2.v,forestB+H*0.02,meadowB-H*0.01);
+    drawRabbit(r2.u*W,y,H*0.012*(0.7+r2.v*0.6),r2.vis,t,r2.hop);
+  });
+  FOXES.forEach((f2,i)=>{
+    f2.vis+=((i<foxN?1:0)-f2.vis)*Math.min(1,dt*2);
+    if(f2.vis<0.02)return;
+    f2.u+=f2.dir*f2.sp*dt;
+    if(f2.u>0.95){f2.dir=-1;}if(f2.u<0.05){f2.dir=1;}
+    const y=meadowY(f2.u,f2.v,forestB+H*0.02,meadowB-H*0.01);
+    drawFox(f2.u*W,y,H*0.016*(0.7+f2.v*0.6),f2.vis,t,f2.ph,f2.dir);
+  });
+  /* ---------- chart panel ---------- */
+  g.fillStyle='rgba(8,12,10,0.78)';
+  g.beginPath();g.roundRect(W*0.05,chartT,W*0.9,chartB-chartT,12);g.fill();
+  const cx0=W*0.10,cx1=W*0.92,cy0=chartT+H*0.025,cy1=chartB-H*0.035;
+  const tMin=Math.max(0,sim.t-44),tMax=Math.max(44,sim.t);
+  const X=tt=>lerp(cx0,cx1,(tt-tMin)/(tMax-tMin));
+  const YR=v=>lerp(cy1,cy0,v/85), YF=v=>lerp(cy1,cy0,v/85*2.1);
+  // grid
+  g.strokeStyle='rgba(120,130,120,0.14)';g.lineWidth=1;
+  for(let k=1;k<4;k++){const yy=lerp(cy0,cy1,k/4);
+    g.beginPath();g.moveTo(cx0,yy);g.lineTo(cx1,yy);g.stroke();}
+  // rabbit line
+  g.strokeStyle='rgba(236,230,218,0.95)';g.lineWidth=Math.max(1.5,H*0.0018);
+  g.beginPath();
+  for(const h of sim.hist)g.lineTo(X(h.t),YR(h.R));
+  g.stroke();
+  // fox line
+  g.strokeStyle='rgba(220,140,70,0.95)';
+  g.beginPath();
+  for(const h of sim.hist)g.lineTo(X(h.t),YF(h.F));
+  g.stroke();
+  // live dots + legend with counts
+  if(sim.hist.length){
+    const hN=sim.hist[sim.hist.length-1];
+    g.fillStyle='#ece6da';g.beginPath();g.arc(X(hN.t),YR(hN.R),4,0,7);g.fill();
+    g.fillStyle='#dc8c46';g.beginPath();g.arc(X(hN.t),YF(hN.F),4,0,7);g.fill();
+  }
+  g.textAlign='left';
+  g.font='500 '+Math.round(Math.min(W,H)*0.02)+'px Inter';
+  g.fillStyle='#ece6da';g.fillText('rabbits  '+Math.round(sim.R),cx0,cy0-6);
+  g.fillStyle='#dc8c46';g.fillText('foxes  '+Math.round(sim.F),cx0+W*0.26,cy0-6);
+  g.fillStyle='rgba(150,158,150,0.7)';
+  g.font='300 '+Math.round(Math.min(W,H)*0.014)+'px Inter';
+  g.textAlign='right';
+  g.fillText('dR/dt = αR − βRF      dF/dt = δRF − γF',cx1,cy0-6);
+  /* ---------- phase portrait inset ---------- */
+  const px0=W*0.66,px1=W*0.94,py0=H*0.035,py1=portrait?H*0.135:H*0.16;
+  g.fillStyle='rgba(8,12,10,0.62)';
+  g.beginPath();g.roundRect(px0,py0,px1-px0,py1-py0,10);g.fill();
+  const PX=R=>lerp(px0+8,px1-8,R/85),PY=F=>lerp(py1-8,py0+8,F/42);
+  g.strokeStyle='rgba(200,210,200,0.5)';g.lineWidth=1;
+  g.beginPath();
+  sim.phase.forEach((p,i)=>{ if(i%2)return; g.lineTo(PX(p.R),PY(p.F)); });
+  g.stroke();
+  if(sim.phase.length){
+    const p=sim.phase[sim.phase.length-1];
+    g.fillStyle='#ffd9a0';g.beginPath();g.arc(PX(p.R),PY(p.F),3,0,7);g.fill();
+  }
+  g.fillStyle='rgba(150,158,150,0.75)';
+  g.font='300 '+Math.round(Math.min(W,H)*0.012)+'px Inter';
+  g.textAlign='center';
+  g.fillText('the cycle, seen from above',(px0+px1)/2,py1+14);
+  /* ---------- event captions ---------- */
+  if(LABELS&&sim.event){
+    const since=sim.t-sim.eventT;
+    const a=smooth(0.2,1,since)*(1-smooth(3.6,4.6,since));
+    if(a>0.01){
+      const e=EVENT_TEXT[sim.event];
+      g.globalAlpha=a;g.textAlign='center';
+      g.fillStyle='rgba(244,240,228,0.96)';
+      g.font='italic 600 '+Math.round(Math.min(W,H)*0.042)+'px "Cormorant Garamond", Georgia, serif';
+      g.fillText(e[0],W/2,H*(portrait?0.585:0.63));
+      g.fillStyle='rgba(190,196,186,0.92)';
+      g.font='300 '+Math.round(Math.min(W,H)*0.018)+'px Inter';
+      g.fillText(e[1],W/2,H*(portrait?0.605:0.655));
+      g.globalAlpha=1;
+    }
+  }
+}
+
+/* ============================================================
+   UI + MAIN LOOP
+   ============================================================ */
+const hud=document.getElementById('hud');
+let cursorTimer=null;
+addEventListener('mousemove',()=>{
+  document.body.classList.remove('nocursor');
+  clearTimeout(cursorTimer);
+  cursorTimer=setTimeout(()=>{if(started)document.body.classList.add('nocursor');},2400);
+});
+function start(){
+  if(started)return;
+  started=true;
+  try{initAudio();if(ac.state==='suspended')ac.resume();}catch(err){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{ if(e.key.toLowerCase()==='h')hud.classList.toggle('ghost'); });
+window.__start=start;
+if(PARAMS.get('hud')==='0')hud.style.display='none';
+if(PARAMS.get('autostart')==='1')setTimeout(start,150);
+
+let last=performance.now(),recAcc=0,chirpT=1,lastEvent=null;
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000;last=now;
+  if(dt>0.05)dt=0.05;
+  const sub=4,h=dt/sub;
+  for(let i=0;i<sub;i++)stepODE(h);
+  recAcc+=dt;
+  if(recAcc>=0.1){record();recAcc=0;}
+  if(ac&&started){
+    aud.windG.gain.value=0.045+0.015*Math.sin(sim.t*0.4);
+    chirpT-=dt;
+    if(chirpT<=0){
+      if(Math.random()<sim.R/70)chirp();
+      chirpT=0.5+Math.random()*1.6;
+    }
+    if(sim.event==='feast'&&sim.event!==lastEvent)yip();
+    lastEvent=sim.event;
+  }
+  draw(sim.t,dt);
+}
+animate();
+window.__READY__=true;
+</script>
+</body>
+</html>

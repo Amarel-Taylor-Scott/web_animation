@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Marble Symphony · Director's Cut</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#e8ecff;
+    --dim:#8a93b8;
+    --gold:#ffc46b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#04050d}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+
+  /* ---------- boot overlay ---------- */
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(10,12,30,.42), rgba(3,4,11,.78) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(40px,7.5vw,96px);letter-spacing:.32em;text-indent:.32em;
+    background:linear-gradient(180deg,#fff 20%,#ffc46b 60%,#b07a2e);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(255,196,107,.22));
+  }
+  #boot .sub{
+    font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:var(--dim);letter-spacing:.12em;
+  }
+  #boot .start{
+    margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:var(--gold);animation:pulse 2.4s ease-in-out infinite;
+  }
+  #boot .tips{font-size:11px;letter-spacing:.18em;color:#5a6184}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+
+  /* ---------- hud ---------- */
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #np{
+    position:absolute;top:26px;left:30px;
+    font-size:11px;letter-spacing:.3em;color:var(--dim);text-transform:uppercase;
+  }
+  #np b{display:block;margin-top:7px;font-family:'Cormorant Garamond',serif;font-weight:600;font-style:italic;
+    font-size:21px;letter-spacing:.06em;color:var(--ink);text-transform:none}
+  #cam{
+    position:absolute;top:26px;right:30px;text-align:right;
+    font-size:11px;letter-spacing:.3em;color:var(--dim);text-transform:uppercase;
+  }
+  #cam b{display:block;margin-top:7px;font-size:13px;letter-spacing:.22em;color:var(--gold);font-weight:500}
+  #keys{
+    position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5a6184;white-space:nowrap;
+  }
+  #keys span{color:var(--dim)}
+
+  /* ---------- toast ---------- */
+  #toast{
+    position:fixed;bottom:64px;left:50%;transform:translateX(-50%) translateY(8px);
+    z-index:25;pointer-events:none;opacity:0;transition:opacity .45s ease,transform .45s ease;
+    font-family:'Cormorant Garamond',serif;font-style:italic;font-size:22px;letter-spacing:.08em;
+    color:var(--ink);text-shadow:0 0 18px rgba(120,150,255,.35);
+  }
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  /* ---------- vignette ---------- */
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;
+    background:radial-gradient(ellipse at center, transparent 52%, rgba(0,0,6,.62) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+
+<div id="hud" class="ghost">
+  <div id="np">Now playing<b id="npName">Ode to Joy · Beethoven</b></div>
+  <div id="cam">Camera<b id="camName">AUTO DIRECTOR</b></div>
+  <div id="keys"><span>1·2·3</span>&nbsp;song&nbsp;&nbsp;·&nbsp;&nbsp;<span>C</span>&nbsp;camera&nbsp;&nbsp;·&nbsp;&nbsp;<span>SPACE</span>&nbsp;burst&nbsp;&nbsp;·&nbsp;&nbsp;<span>H</span>&nbsp;hide</div>
+</div>
+
+<div id="toast"></div>
+
+<div id="boot">
+  <h1>MARBLE&nbsp;SYMPHONY</h1>
+  <div class="sub">director's cut — the marbles play the melody, the camera rides along</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+  <div class="tips">FULLSCREEN F11 · UI HIDES ITSELF · PRESS H TO RECALL IT</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+/* vendored three.js first (works offline / file://); CDN only as fallback
+   if this file is copied somewhere without its vendor/ folder */
+if(typeof THREE==='undefined'){
+  document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+}
+</script>
+<script>
+/* ============================================================
+   HARNESS CONTRACT (shared by every scene in this folder)
+   URL params:
+     ?autostart=1   begin without a click (recorder uses this)
+     ?seed=42       deterministic Math.random → reproducible takes
+     ?hud=0         never show the HUD
+     ?song=ode|elise|canon   pick the score
+     ?cam=auto|orbit|follow  lock the camera mode
+     ?brand=TEXT    large serif watermark, in-media branding
+   Exposes: window.__start(), window.__READY__, window.__FATAL__
+   ============================================================ */
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';   // offline frame-by-frame rendering via window.__tick(dt)
+(function(){ // seeded RNG (mulberry32) so a take can be re-shot identically
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;'+
+    "font-family:'Cormorant Garamond',serif;font-weight:600;"+
+    'font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;'+
+    'color:rgba(255,196,107,.55);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(255,196,107,.28)';
+  document.body.appendChild(b);
+})();
+</script>
+<script>
+/* ============================================================
+   MARBLE SYMPHONY — Director's Cut
+   1) MELODY ENGINE: every peg collision plays the NEXT note of a
+      real song (public-domain scores), so the physics performs
+      the piece. Chime bars at the floor are tuned to the song's
+      chord and add the bass.
+   2) CAMERA DIRECTOR: auto-cuts between a wide orbit, a spiral
+      follow-cam locked onto a "hero" marble, and a low chime-level
+      shot. Press C to take manual control.
+   ============================================================ */
+
+/* ---------- preflight: can this window actually run it? ---------- */
+function showFatal(title, msgHtml){
+  window.__FATAL__=title; // recorder harness reads this to fail fast with a real reason
+  const boot=document.getElementById('boot');
+  if(boot) boot.style.display='none';
+  const hud=document.getElementById('hud');
+  if(hud) hud.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;'+
+    'align-items:center;justify-content:center;gap:18px;text-align:center;padding:32px;'+
+    'background:#04050d;color:#e8ecff;font-family:Inter,sans-serif';
+  d.innerHTML='<div style="font-family:\'Cormorant Garamond\',serif;font-weight:600;'+
+    'font-size:32px;letter-spacing:.24em;text-indent:.24em;color:#ffc46b">MARBLE SYMPHONY</div>'+
+    '<div style="font-size:13px;letter-spacing:.22em;color:#8a93b8">'+title+'</div>'+
+    '<div style="max-width:540px;line-height:1.9;font-size:13px;color:#aab2d4">'+msgHtml+'</div>';
+  document.body.appendChild(d);
+}
+function webglOK(){
+  try{
+    const c=document.createElement('canvas');
+    return !!(window.WebGLRenderingContext &&
+      (c.getContext('webgl2')||c.getContext('webgl')||c.getContext('experimental-webgl')));
+  }catch(e){ return false; }
+}
+if(typeof THREE==='undefined'){
+  showFatal('THE 3D ENGINE DID NOT LOAD',
+    'Keep this file inside its folder so <b style="color:#e8ecff">../vendor/three.r128.min.js</b> '+
+    'resolves (the library ships with the project). If the file was copied out on its own, '+
+    'it falls back to downloading the library, which needs a working connection.');
+}else if(!webglOK()){
+  showFatal('THIS WINDOW HAS NO GPU ACCESS (WEBGL)',
+    'In-app previews and embedded viewers often block WebGL.<br><br>'+
+    '<b style="color:#e8ecff">The fix:</b> download this file and double-click it so it opens '+
+    'directly in Chrome, Edge, or Firefox on a computer.<br><br>'+
+    'If it still appears there, turn on hardware acceleration: Chrome → Settings → System → '+
+    '<i>"Use graphics acceleration when available"</i> → Relaunch.');
+}else{
+  main();
+}
+
+function main(){
+
+const CFG = {
+  gravity      : -26,
+  marbleR      : 0.55,
+  maxMarbles   : 10,
+  poolSize     : 24,
+  spawnEvery   : 1.05,      // seconds between spawns
+  wallX        : 16.5,
+  pegR         : 0.45,
+  pegRows      : 8,
+  pegCols      : 9,
+  pegTopY      : 31,
+  pegBottomY   : 7,
+  spawnY       : 38,
+  barTopY      : 1.7,
+  barCount     : 8,
+  restitution  : 0.52,
+  melodyMinGap : 0.085,     // s — keeps the song legible when hits pile up
+  trailLen     : 22,
+};
+
+/* ---------- songs (all public domain) ----------
+   notes are MIDI numbers; each peg hit advances one step.
+   Want your own tune? Replace a notes[] array with any
+   MIDI-number melody and it will play it.                */
+const MAJ = [0,7,12,16,19,24,28,31];
+const MIN = [0,7,12,15,19,24,27,31];
+const SONGS = {
+  ode: {
+    name:'Ode to Joy · Beethoven', root:48, chord:MAJ,
+    notes:[
+      64,64,65,67, 67,65,64,62, 60,60,62,64, 64,62,62,
+      64,64,65,67, 67,65,64,62, 60,60,62,64, 62,60,60,
+      62,62,64,60, 62,64,65,64, 60,62,64,65, 64,62,60,62,55,
+      64,64,65,67, 67,65,64,62, 60,60,62,64, 62,60,60
+    ]
+  },
+  elise: {
+    name:'Für Elise · Beethoven', root:45, chord:MIN,
+    notes:[
+      76,75,76,75,76,71,74,72,69,
+      60,64,69,71, 64,68,71,72,
+      64,76,75,76,75,76,71,74,72,69,
+      60,64,69,71, 64,72,71,69
+    ]
+  },
+  canon: {
+    name:'Canon in D · Pachelbel', root:38, chord:MAJ,
+    notes:[
+      78,76,74,73, 71,69,71,73, 74,73,71,69, 67,66,67,64,
+      66,64,62,61, 59,57,59,61, 62,61,59,57, 55,54,55,52
+    ]
+  }
+};
+const SONG_KEYS = ['ode','elise','canon'];
+let song = SONGS.ode;
+let melodyIdx = 0, lastMelodyT = -10, lastMidi = null;
+let barMidis = [];
+
+const PALETTE = [0xffc46b,0x6fe3ff,0xff6f9c,0x7dffc4,0xb48bff,0xff8a5c,0xfff3a0,0x6fa8ff];
+
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ============================================================
+   AUDIO
+   ============================================================ */
+let ac=null, master=null, revIn=null, started=false;
+
+function midiToFreq(m){ return 440*Math.pow(2,(m-69)/12); }
+
+function initAudio(){
+  ac = new (window.AudioContext||window.webkitAudioContext)();
+  const comp = ac.createDynamicsCompressor();
+  comp.threshold.value=-16; comp.ratio.value=4; comp.attack.value=0.004; comp.release.value=0.24;
+  comp.connect(ac.destination);
+
+  master = ac.createGain(); master.gain.value=0.9; master.connect(comp);
+
+  // ping-pong "cathedral" delay
+  revIn = ac.createGain(); revIn.gain.value=1;
+  const dL=ac.createDelay(1), dR=ac.createDelay(1);
+  dL.delayTime.value=0.291; dR.delayTime.value=0.433;
+  const fL=ac.createBiquadFilter(), fR=ac.createBiquadFilter();
+  fL.type='lowpass'; fL.frequency.value=3200;
+  fR.type='lowpass'; fR.frequency.value=2700;
+  const bL=ac.createGain(), bR=ac.createGain();
+  bL.gain.value=0.38; bR.gain.value=0.38;
+  const pL=ac.createStereoPanner(), pR=ac.createStereoPanner();
+  pL.pan.value=-0.6; pR.pan.value=0.6;
+  const revOut=ac.createGain(); revOut.gain.value=0.8; revOut.connect(comp);
+  revIn.connect(dL);
+  dL.connect(fL); fL.connect(bL); bL.connect(dR);
+  dR.connect(fR); fR.connect(bR); bR.connect(dL);
+  dL.connect(pL); pL.connect(revOut);
+  dR.connect(pR); pR.connect(revOut);
+}
+
+/* music-box voice for the melody */
+function playNote(midi, vel, pan){
+  if(!ac) return;
+  const f=midiToFreq(midi), t=ac.currentTime;
+  const dur=Math.min(2.2, Math.max(0.9, 1.25+(72-midi)*0.014));
+  const env=ac.createGain();
+  env.gain.setValueAtTime(0.0001,t);
+  env.gain.exponentialRampToValueAtTime(Math.max(0.02,vel*0.5), t+0.004);
+  env.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=7200;
+  const p=ac.createStereoPanner(); p.pan.value=Math.max(-1,Math.min(1,pan))*0.8;
+  env.connect(lp); lp.connect(p); p.connect(master);
+  const send=ac.createGain(); send.gain.value=0.34; p.connect(send); send.connect(revIn);
+  const partials=[[1,1],[2.001,0.27],[3.01,0.15],[5.4,0.05]];
+  for(const [r,g] of partials){
+    const o=ac.createOscillator(); o.type='sine'; o.frequency.value=f*r;
+    const og=ac.createGain(); og.gain.value=g;
+    o.connect(og); og.connect(env);
+    o.start(t); o.stop(t+dur+0.1);
+  }
+}
+
+/* deep chime for the bass bars */
+function playBass(midi, vel, pan){
+  if(!ac) return;
+  const f=midiToFreq(midi), t=ac.currentTime, dur=3.2;
+  const env=ac.createGain();
+  env.gain.setValueAtTime(0.0001,t);
+  env.gain.exponentialRampToValueAtTime(Math.max(0.02,vel*0.55), t+0.012);
+  env.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=1500;
+  const p=ac.createStereoPanner(); p.pan.value=Math.max(-1,Math.min(1,pan))*0.6;
+  env.connect(lp); lp.connect(p); p.connect(master);
+  const send=ac.createGain(); send.gain.value=0.45; p.connect(send); send.connect(revIn);
+  const partials=[[1,1],[2,0.22],[2.99,0.07]];
+  for(const [r,g] of partials){
+    const o=ac.createOscillator(); o.type='sine'; o.frequency.value=f*r;
+    const og=ac.createGain(); og.gain.value=g;
+    o.connect(og); og.connect(env);
+    o.start(t); o.stop(t+dur+0.1);
+  }
+}
+
+/* every peg hit plays the NEXT note of the song.
+   Hits that arrive faster than melodyMinGap re-strike the
+   current note quietly (a doubling) so the tune stays legible. */
+function melodyHit(speed, x){
+  if(!ac || !started) return;
+  const t=ac.currentTime;
+  const vel=Math.min(1, 0.28+speed/20);
+  const pan=x/CFG.wallX;
+  if(t-lastMelodyT >= CFG.melodyMinGap){
+    const m=song.notes[melodyIdx % song.notes.length];
+    melodyIdx++; lastMelodyT=t; lastMidi=m;
+    playNote(m, vel, pan);
+  }else if(lastMidi!==null){
+    playNote(lastMidi, vel*0.3, pan);
+  }
+}
+
+function retuneBars(){ barMidis = song.chord.map(i=>song.root+i); }
+retuneBars();
+
+function setSong(key){
+  song=SONGS[key]; melodyIdx=0; lastMidi=null; retuneBars();
+  document.getElementById('npName').textContent=song.name;
+  toast('♪ '+song.name);
+}
+
+/* ============================================================
+   SCENE
+   ============================================================ */
+const scene=new THREE.Scene();
+scene.fog=new THREE.FogExp2(0x05060f, 0.0075);
+
+const camera=new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.1, 1200);
+camera.position.set(0,20,58);
+
+const renderer=(function(){
+  const attempts=[
+    {antialias:true,  powerPreference:'high-performance'},
+    {antialias:false, powerPreference:'high-performance', failIfMajorPerformanceCaveat:false},
+    {antialias:false, failIfMajorPerformanceCaveat:false}
+  ];
+  for(const o of attempts){
+    try{ return new THREE.WebGLRenderer(Object.assign({preserveDrawingBuffer:FIXED},o)); }catch(e){ /* try the next config */ }
+  }
+  return null;
+})();
+if(!renderer){
+  showFatal('WEBGL CONTEXT COULD NOT BE CREATED',
+    'The browser refused to start a GPU canvas even after fallback attempts. '+
+    'This usually means hardware acceleration is off or the GPU driver is blocklisted.<br><br>'+
+    '<b style="color:#e8ecff">The fix:</b> open this file directly in desktop Chrome, then go to '+
+    'Settings → System → enable <i>"Use graphics acceleration when available"</i> → Relaunch. '+
+    'You can verify GPU status at <span style="color:#ffc46b">chrome://gpu</span>.');
+  return;
+}
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(0x04050d);
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.15;
+renderer.outputEncoding=THREE.sRGBEncoding;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0x6f86ff, 0x140a16, 0.55));
+const keyLight=new THREE.PointLight(0xffd9a0, 1.0, 220); keyLight.position.set(-26,42,30); scene.add(keyLight);
+const rimLight=new THREE.PointLight(0x6fc8ff, 0.9, 220); rimLight.position.set(28,26,-24); scene.add(rimLight);
+const barLight=new THREE.PointLight(0xffb060, 0.8, 90);  barLight.position.set(0,6,12);   scene.add(barLight);
+
+/* starfield (ignores fog) */
+{
+  const n=1400, pos=new Float32Array(n*3);
+  for(let i=0;i<n;i++){
+    const r=260+Math.random()*420, th=Math.random()*Math.PI*2, ph=Math.acos(2*Math.random()-1);
+    pos[i*3]=r*Math.sin(ph)*Math.cos(th);
+    pos[i*3+1]=r*Math.cos(ph)*0.7+40;
+    pos[i*3+2]=r*Math.sin(ph)*Math.sin(th);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos,3));
+  const m=new THREE.PointsMaterial({color:0x9fb4ff,size:0.9,sizeAttenuation:true,transparent:true,opacity:0.8,fog:false});
+  window.stars=new THREE.Points(g,m); scene.add(stars);
+}
+
+/* floor */
+{
+  const g=new THREE.CircleGeometry(90,64);
+  const m=new THREE.MeshStandardMaterial({color:0x0a0c18,metalness:0.85,roughness:0.4});
+  const floor=new THREE.Mesh(g,m);
+  floor.rotation.x=-Math.PI/2; floor.position.y=-0.02; scene.add(floor);
+}
+
+/* glowing boundary pillars (the invisible walls, made visible) */
+{
+  const g=new THREE.CylinderGeometry(0.16,0.16,CFG.spawnY+4,8);
+  const m=new THREE.MeshBasicMaterial({color:0x33406e,transparent:true,opacity:0.55});
+  for(const s of [-1,1]){
+    const p=new THREE.Mesh(g,m);
+    p.position.set(s*(CFG.wallX+0.6), (CFG.spawnY+4)/2-1, 0);
+    scene.add(p);
+  }
+}
+
+/* ---------- pegs ---------- */
+const pegs=[];
+{
+  const geo=new THREE.CylinderGeometry(CFG.pegR,CFG.pegR,5.2,18);
+  geo.rotateX(Math.PI/2); // align along z
+  const rows=CFG.pegRows, cols=CFG.pegCols;
+  const dy=(CFG.pegTopY-CFG.pegBottomY)/(rows-1);
+  for(let r=0;r<rows;r++){
+    const y=CFG.pegBottomY+r*dy;
+    const off=(r%2)*0.5;
+    const span=CFG.wallX*2-4;
+    for(let c=0;c<cols;c++){
+      const x=-CFG.wallX+2+((c+off)/(cols-1+0.5))*span;
+      const mat=new THREE.MeshStandardMaterial({
+        color:0x2a3458, metalness:0.7, roughness:0.35,
+        emissive:0x4a72ff, emissiveIntensity:0.22
+      });
+      const mesh=new THREE.Mesh(geo,mat);
+      mesh.position.set(x,y,0);
+      scene.add(mesh);
+      pegs.push({x,y,mesh,mat,pulse:0});
+    }
+  }
+}
+
+/* ---------- chime bars ---------- */
+const bars=[];
+{
+  const w=(CFG.wallX*2)/CFG.barCount;
+  for(let i=0;i<CFG.barCount;i++){
+    const depth=4.6+(CFG.barCount-1-i)*0.55; // longer = lower, xylophone style
+    const geo=new THREE.BoxGeometry(w-0.34, 0.7, depth);
+    const hue=0.085+i*0.012;
+    const col=new THREE.Color().setHSL(hue,0.75,0.55);
+    const mat=new THREE.MeshStandardMaterial({
+      color:col, metalness:0.85, roughness:0.3,
+      emissive:col, emissiveIntensity:0.18
+    });
+    const mesh=new THREE.Mesh(geo,mat);
+    const x=-CFG.wallX+w*(i+0.5);
+    mesh.position.set(x, CFG.barTopY-0.35, 0);
+    scene.add(mesh);
+    bars.push({x,mesh,mat,baseY:CFG.barTopY-0.35,pulse:0});
+  }
+}
+
+/* ---------- sparks ---------- */
+const SPARK_N=420;
+const spark={
+  pos:new Float32Array(SPARK_N*3),
+  vel:new Float32Array(SPARK_N*3),
+  col:new Float32Array(SPARK_N*3),
+  base:new Float32Array(SPARK_N*3),
+  life:new Float32Array(SPARK_N),
+  max:new Float32Array(SPARK_N),
+  cursor:0
+};
+{
+  for(let i=0;i<SPARK_N;i++){spark.pos[i*3+1]=-9999;}
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(spark.pos,3));
+  g.setAttribute('color', new THREE.BufferAttribute(spark.col,3));
+  const m=new THREE.PointsMaterial({size:0.22,vertexColors:true,transparent:true,
+    blending:THREE.AdditiveBlending,depthWrite:false});
+  spark.points=new THREE.Points(g,m); spark.points.frustumCulled=false; scene.add(spark.points);
+}
+const _c=new THREE.Color();
+function burst(x,y,z,colorHex,n,speed){
+  _c.set(colorHex);
+  for(let k=0;k<n;k++){
+    const i=spark.cursor; spark.cursor=(spark.cursor+1)%SPARK_N;
+    const th=Math.random()*Math.PI*2, ph=Math.random()*Math.PI;
+    const s=speed*(0.35+Math.random()*0.85);
+    spark.pos[i*3]=x; spark.pos[i*3+1]=y; spark.pos[i*3+2]=z;
+    spark.vel[i*3]=Math.sin(ph)*Math.cos(th)*s;
+    spark.vel[i*3+1]=Math.abs(Math.cos(ph))*s*0.9+1.5;
+    spark.vel[i*3+2]=Math.sin(ph)*Math.sin(th)*s*0.6;
+    spark.base[i*3]=_c.r; spark.base[i*3+1]=_c.g; spark.base[i*3+2]=_c.b;
+    spark.max[i]=spark.life[i]=0.45+Math.random()*0.45;
+  }
+}
+function updateSparks(dt){
+  for(let i=0;i<SPARK_N;i++){
+    if(spark.life[i]<=0) continue;
+    spark.life[i]-=dt;
+    if(spark.life[i]<=0){ spark.pos[i*3+1]=-9999; spark.col[i*3]=spark.col[i*3+1]=spark.col[i*3+2]=0; continue; }
+    spark.vel[i*3+1]-=16*dt;
+    spark.pos[i*3]+=spark.vel[i*3]*dt;
+    spark.pos[i*3+1]+=spark.vel[i*3+1]*dt;
+    spark.pos[i*3+2]+=spark.vel[i*3+2]*dt;
+    const f=spark.life[i]/spark.max[i];
+    spark.col[i*3]=spark.base[i*3]*f;
+    spark.col[i*3+1]=spark.base[i*3+1]*f;
+    spark.col[i*3+2]=spark.base[i*3+2]*f;
+  }
+  spark.points.geometry.attributes.position.needsUpdate=true;
+  spark.points.geometry.attributes.color.needsUpdate=true;
+}
+
+/* ---------- marbles ---------- */
+const marbles=[];
+{
+  const geo=new THREE.SphereGeometry(CFG.marbleR,24,20);
+  for(let i=0;i<CFG.poolSize;i++){
+    const colorHex=PALETTE[i%PALETTE.length];
+    const mat=new THREE.MeshStandardMaterial({
+      color:colorHex, metalness:0.35, roughness:0.2,
+      emissive:colorHex, emissiveIntensity:0.85,
+      transparent:true, opacity:1
+    });
+    const mesh=new THREE.Mesh(geo,mat); mesh.visible=false; scene.add(mesh);
+
+    // glow trail
+    const N=CFG.trailLen;
+    const tpos=new Float32Array(N*3);
+    const tcol=new Float32Array(N*3);
+    _c.set(colorHex);
+    for(let k=0;k<N;k++){
+      const f=Math.pow(1-k/N,1.6)*0.9;
+      tcol[k*3]=_c.r*f; tcol[k*3+1]=_c.g*f; tcol[k*3+2]=_c.b*f;
+    }
+    const tg=new THREE.BufferGeometry();
+    tg.setAttribute('position', new THREE.BufferAttribute(tpos,3));
+    tg.setAttribute('color', new THREE.BufferAttribute(tcol,3));
+    const tm=new THREE.LineBasicMaterial({vertexColors:true,transparent:true,
+      blending:THREE.AdditiveBlending,depthWrite:false});
+    const trail=new THREE.Line(tg,tm); trail.visible=false; trail.frustumCulled=false; scene.add(trail);
+
+    marbles.push({
+      active:false, state:'fall',
+      p:new THREE.Vector3(), v:new THREE.Vector3(),
+      laneZ:0, colorHex, mesh, mat, trail, tpos,
+      soundCD:0, barCD:0, sink:0
+    });
+  }
+}
+function activeCount(){let n=0;for(const m of marbles) if(m.active) n++;return n;}
+
+function spawnMarble(){
+  const m=marbles.find(mm=>!mm.active);
+  if(!m) return null;
+  m.active=true; m.state='fall'; m.sink=0;
+  m.p.set((Math.random()-0.5)*9, CFG.spawnY+Math.random()*3, 0);
+  m.laneZ=(Math.random()-0.5)*3;
+  m.p.z=m.laneZ;
+  m.v.set((Math.random()-0.5)*3, -2-Math.random()*2, 0);
+  m.soundCD=0; m.barCD=0;
+  m.mat.opacity=1; m.mesh.scale.setScalar(1);
+  m.mesh.visible=true; m.trail.visible=true;
+  for(let k=0;k<CFG.trailLen;k++){
+    m.tpos[k*3]=m.p.x; m.tpos[k*3+1]=m.p.y; m.tpos[k*3+2]=m.p.z;
+  }
+  m.trail.geometry.attributes.position.needsUpdate=true;
+  return m;
+}
+function despawn(m){
+  m.active=false; m.mesh.visible=false; m.trail.visible=false;
+  if(director.hero===m) director.hero=null;
+}
+
+/* ============================================================
+   PHYSICS
+   ============================================================ */
+const H=1/120;
+function step(h){
+  for(const m of marbles){
+    if(!m.active) continue;
+
+    if(m.state==='sink'){
+      m.sink+=h;
+      m.p.y-=h*1.1;
+      m.mat.opacity=Math.max(0,1-m.sink/0.7);
+      if(m.sink>=0.7) despawn(m);
+      continue;
+    }
+
+    // integrate
+    m.v.y+=CFG.gravity*h;
+    // soft spring keeps each marble in its z lane
+    m.v.z+=(m.laneZ-m.p.z)*4*h - m.v.z*1.5*h;
+    m.p.addScaledVector(m.v,h);
+    if(m.soundCD>0) m.soundCD-=h;
+    if(m.barCD>0)   m.barCD-=h;
+
+    // pegs (cylinders along z → 2D circle test)
+    const rr=CFG.marbleR+CFG.pegR;
+    for(const peg of pegs){
+      if(Math.abs(m.p.y-peg.y)>rr) continue;
+      const dx=m.p.x-peg.x, dy=m.p.y-peg.y;
+      const d2=dx*dx+dy*dy;
+      if(d2>=rr*rr || d2===0) continue;
+      const d=Math.sqrt(d2), nx=dx/d, ny=dy/d;
+      const push=rr-d;
+      m.p.x+=nx*push; m.p.y+=ny*push;
+      const vn=m.v.x*nx+m.v.y*ny;
+      if(vn<0){
+        const j=-(1+CFG.restitution)*vn;
+        m.v.x+=j*nx; m.v.y+=j*ny;
+        // tangential scatter keeps runs from looking identical
+        const tx=-ny, ty=nx, jit=(Math.random()-0.5)*2.2;
+        m.v.x+=tx*jit; m.v.y+=ty*jit;
+        const impact=-vn;
+        if(impact>1.3 && m.soundCD<=0){
+          m.soundCD=0.07;
+          melodyHit(impact, m.p.x);
+          peg.pulse=1;
+          burst(m.p.x-nx*CFG.marbleR, m.p.y-ny*CFG.marbleR, m.p.z, m.colorHex, 9, 5);
+        }
+      }
+    }
+
+    // walls
+    const wx=CFG.wallX-CFG.marbleR;
+    if(m.p.x>wx){ m.p.x=wx; if(m.v.x>0) m.v.x*=-0.6; }
+    else if(m.p.x<-wx){ m.p.x=-wx; if(m.v.x<0) m.v.x*=-0.6; }
+
+    // chime bars
+    if(m.v.y<0 && m.p.y-CFG.marbleR<=CFG.barTopY){
+      m.p.y=CFG.barTopY+CFG.marbleR;
+      const bi=Math.max(0,Math.min(CFG.barCount-1,
+        Math.floor((m.p.x+CFG.wallX)/(CFG.wallX*2)*CFG.barCount)));
+      const bar=bars[bi];
+      if(Math.abs(m.v.y)>3.2){
+        m.v.y*=-0.38; m.v.x*=0.7;
+        if(m.barCD<=0){
+          m.barCD=0.12;
+          if(ac&&started) playBass(barMidis[bi]||song.root, 0.9, m.p.x/CFG.wallX);
+          bar.pulse=1; director.shake=0.5;
+          burst(m.p.x, CFG.barTopY+0.1, m.p.z, 0xffd9a0, 16, 7);
+        }
+      }else{
+        m.state='sink';
+        if(ac&&started) playBass((barMidis[bi]||song.root)-12, 0.4, m.p.x/CFG.wallX);
+        bar.pulse=0.6;
+      }
+    }
+    if(m.p.y<-4) despawn(m); // safety net
+  }
+
+  // marble ↔ marble
+  const R2=CFG.marbleR*2;
+  for(let i=0;i<marbles.length;i++){
+    const a=marbles[i]; if(!a.active||a.state!=='fall') continue;
+    for(let j=i+1;j<marbles.length;j++){
+      const b=marbles[j]; if(!b.active||b.state!=='fall') continue;
+      const dx=b.p.x-a.p.x, dy=b.p.y-a.p.y, dz=b.p.z-a.p.z;
+      const d2=dx*dx+dy*dy+dz*dz;
+      if(d2>=R2*R2||d2===0) continue;
+      const d=Math.sqrt(d2), nx=dx/d, ny=dy/d, nz=dz/d;
+      const push=(R2-d)/2;
+      a.p.x-=nx*push; a.p.y-=ny*push; a.p.z-=nz*push;
+      b.p.x+=nx*push; b.p.y+=ny*push; b.p.z+=nz*push;
+      const rvx=b.v.x-a.v.x, rvy=b.v.y-a.v.y, rvz=b.v.z-a.v.z;
+      const vn=rvx*nx+rvy*ny+rvz*nz;
+      if(vn<0){
+        const jimp=-(1+0.8)*vn/2;
+        a.v.x-=jimp*nx; a.v.y-=jimp*ny; a.v.z-=jimp*nz;
+        b.v.x+=jimp*nx; b.v.y+=jimp*ny; b.v.z+=jimp*nz;
+      }
+    }
+  }
+}
+
+function syncVisuals(){
+  for(const m of marbles){
+    if(!m.active) continue;
+    m.mesh.position.copy(m.p);
+    const N=CFG.trailLen, tp=m.tpos;
+    for(let k=N-1;k>0;k--){
+      tp[k*3]=tp[(k-1)*3]; tp[k*3+1]=tp[(k-1)*3+1]; tp[k*3+2]=tp[(k-1)*3+2];
+    }
+    tp[0]=m.p.x; tp[1]=m.p.y; tp[2]=m.p.z;
+    m.trail.geometry.attributes.position.needsUpdate=true;
+    m.trail.material.opacity=m.mat.opacity;
+  }
+}
+
+/* ============================================================
+   CAMERA DIRECTOR
+   ============================================================ */
+const director={
+  mode:'AUTO',                 // AUTO | ORBIT | FOLLOW
+  shot:'orbit', t:0, dur:8, idx:0,
+  hero:null, offA:Math.random()*6.28,
+  pos:new THREE.Vector3(0,20,58),
+  look:new THREE.Vector3(0,15,0),
+  fov:50, shake:0
+};
+const SHOT_SEQ=[
+  ['orbit',9,50],
+  ['follow',9,64],
+  ['low',6,56],
+  ['follow',11,66],
+];
+
+function pickHero(){
+  let best=null,bestY=-1;
+  for(const m of marbles){
+    if(m.active&&m.state==='fall'&&m.p.y>bestY){best=m;bestY=m.p.y;}
+  }
+  director.hero=best;
+}
+
+const _dp=new THREE.Vector3(), _dl=new THREE.Vector3();
+function updateDirector(dt, elapsed){
+  const d=director;
+
+  if(reduceMotion){ d.shot='orbit'; d.shake=0; }
+  else if(d.mode==='AUTO'){
+    d.t+=dt;
+    if(d.t>d.dur){
+      d.idx=(d.idx+1)%SHOT_SEQ.length; d.t=0;
+      const s=SHOT_SEQ[d.idx];
+      d.shot=s[0]; d.dur=s[1]; d.fov=s[2];
+      if(d.shot==='follow') pickHero();
+    }
+  }else{
+    d.shot = d.mode==='FOLLOW' ? 'follow' : 'orbit';
+    d.fov  = d.shot==='follow' ? 64 : 50;
+  }
+
+  if(d.shot==='follow' && (!d.hero || !d.hero.active || d.hero.state!=='fall')) pickHero();
+
+  let lam=1.8;
+  if(d.shot==='orbit'){
+    const ang=elapsed*0.07;
+    _dp.set(Math.sin(ang)*56, 18+Math.sin(elapsed*0.045)*5, Math.cos(ang)*56);
+    _dl.set(0,15,0);
+  }else if(d.shot==='low'){
+    _dp.set(Math.sin(elapsed*0.1)*20, 3.4, 30);
+    _dl.set(0,8,0);
+    lam=2.2;
+  }else{ // follow
+    const h=d.hero;
+    if(h){
+      d.offA+=dt*0.45;
+      const r=6.6;
+      _dp.set(h.p.x+Math.sin(d.offA)*r, h.p.y+2.5, h.p.z+Math.cos(d.offA)*r+1.2);
+      _dl.copy(h.p).addScaledVector(h.v,0.1);
+      if(_dl.y<1.4) _dl.y=1.4;
+      if(_dp.y<2.2) _dp.y=2.2;
+      lam=3.2;
+    }else{
+      const ang=elapsed*0.07;
+      _dp.set(Math.sin(ang)*56, 18, Math.cos(ang)*56);
+      _dl.set(0,15,0);
+    }
+  }
+
+  const kp=1-Math.exp(-lam*dt), kl=1-Math.exp(-lam*1.6*dt);
+  d.pos.lerp(_dp,kp);
+  d.look.lerp(_dl,kl);
+
+  camera.position.copy(d.pos);
+  if(d.shake>0.001){
+    camera.position.x+=(Math.random()-0.5)*d.shake*0.18;
+    camera.position.y+=(Math.random()-0.5)*d.shake*0.18;
+    d.shake*=Math.exp(-dt*5);
+  }
+  camera.lookAt(d.look);
+
+  if(Math.abs(camera.fov-d.fov)>0.05){
+    camera.fov+=(d.fov-camera.fov)*(1-Math.exp(-2*dt));
+    camera.updateProjectionMatrix();
+  }
+}
+
+function cycleCamera(){
+  const order=['AUTO','ORBIT','FOLLOW'];
+  const i=(order.indexOf(director.mode)+1)%order.length;
+  director.mode=order[i];
+  if(director.mode==='FOLLOW') pickHero();
+  const label=director.mode==='AUTO'?'AUTO DIRECTOR':director.mode==='ORBIT'?'WIDE ORBIT':'FOLLOW CAM';
+  document.getElementById('camName').textContent=label;
+  toast('Camera · '+label.toLowerCase());
+}
+
+/* ============================================================
+   UI
+   ============================================================ */
+const hud=document.getElementById('hud');
+const toastEl=document.getElementById('toast');
+let toastTimer=null;
+function toast(msg){
+  toastEl.textContent=msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>toastEl.classList.remove('show'),1700);
+}
+
+let cursorTimer=null;
+addEventListener('mousemove',()=>{
+  document.body.classList.remove('nocursor');
+  clearTimeout(cursorTimer);
+  cursorTimer=setTimeout(()=>{ if(started) document.body.classList.add('nocursor'); },2400);
+});
+
+function start(){
+  if(started) return;
+  started=true;
+  initAudio();
+  if(ac.state==='suspended') ac.resume();
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+
+/* ---------- harness hooks (URL params parsed at the top of the file) ---------- */
+window.__start=start;
+if(PARAMS.get('hud')==='0') hud.style.display='none';
+if(PARAMS.has('song') && SONGS[PARAMS.get('song')]){
+  song=SONGS[PARAMS.get('song')]; retuneBars();
+  document.getElementById('npName').textContent=song.name;
+}
+if(PARAMS.has('cam')){
+  const want=PARAMS.get('cam').toUpperCase();
+  if(['AUTO','ORBIT','FOLLOW'].includes(want)){
+    director.mode=want;
+    document.getElementById('camName').textContent=
+      want==='AUTO'?'AUTO DIRECTOR':want==='ORBIT'?'WIDE ORBIT':'FOLLOW CAM';
+  }
+}
+if(PARAMS.get('autostart')==='1') setTimeout(start,150);
+
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h'){ hud.classList.toggle('ghost'); }
+  else if(k==='c'){ cycleCamera(); }
+  else if(k==='1'){ setSong('ode'); }
+  else if(k==='2'){ setSong('elise'); }
+  else if(k==='3'){ setSong('canon'); }
+  else if(k===' '){ e.preventDefault(); for(let i=0;i<5;i++) spawnMarble(); toast('marble burst'); }
+});
+
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+/* ============================================================
+   MAIN LOOP
+   ============================================================ */
+let last=performance.now(), acc=0, spawnT=0, elapsed=0;
+// a little pre-show motion behind the title card
+for(let i=0;i<4;i++) spawnMarble();
+
+function frame(dt){
+  acc+=dt;
+  while(acc>=H){ step(H); acc-=H; }
+
+  spawnT+=dt;
+  if(spawnT>=CFG.spawnEvery && activeCount()<CFG.maxMarbles){
+    spawnT=0; spawnMarble();
+  }
+
+  for(const peg of pegs){
+    if(peg.pulse>0.002){
+      peg.pulse*=Math.exp(-dt*5);
+      const s=1+peg.pulse*0.5;
+      peg.mesh.scale.set(s,s,1);
+      peg.mat.emissiveIntensity=0.22+peg.pulse*2.4;
+    }
+  }
+  for(const bar of bars){
+    if(bar.pulse>0.002){
+      bar.pulse*=Math.exp(-dt*4);
+      bar.mesh.position.y=bar.baseY-bar.pulse*0.16;
+      bar.mat.emissiveIntensity=0.18+bar.pulse*2.2;
+    }
+  }
+
+  syncVisuals();
+  updateSparks(dt);
+  updateDirector(dt, elapsed);
+  stars.rotation.y+=dt*0.004;
+
+  renderer.render(scene,camera);
+}
+window.__tick=(dt)=>{elapsed+=dt;frame(dt)};
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000; last=now;
+  if(dt>0.05) dt=0.05;
+  elapsed+=dt;
+  frame(dt);
+}
+if(!FIXED)animate();
+window.__READY__=true;
+} /* end main() */
+</script>
+</body>
+</html>

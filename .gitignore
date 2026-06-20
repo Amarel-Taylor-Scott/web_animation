@@ -1,0 +1,32 @@
+# ── Rendered media & temp render dirs (this is the GB-scale stuff — never commit) ──
+output/
+.frames-*
+*.mp4
+*.webm
+*.mkv
+*.mov
+
+# ── Cloned third-party reference repos (246M of vendored git checkouts — not part of the product) ──
+references/kits/
+
+# ── Python ──
+.venv*
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.cache/
+*.egg-info/
+
+# ── Node / JS ──
+node_modules/
+
+# ── Scratch data ──
+data/
+
+# ── OS / editor cruft ──
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

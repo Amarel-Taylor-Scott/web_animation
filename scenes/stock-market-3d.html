@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Market Signal 3D</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#020617}
+  body{font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#e8f2ff}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;background:radial-gradient(circle at 50% 35%,rgba(14,165,233,.22),rgba(2,6,23,.9) 72%);transition:opacity 1s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-size:clamp(40px,7vw,94px);font-weight:950;line-height:.9;letter-spacing:.12em;text-indent:.12em;text-transform:uppercase;background:linear-gradient(180deg,#fff,#67e8f9 42%,#22c55e);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 28px rgba(34,211,238,.25))}
+  #boot .sub{max-width:760px;color:#a3b7ce;font-size:clamp(14px,1.8vw,20px);line-height:1.5;letter-spacing:.08em}
+  #boot .start{margin-top:12px;color:#bef264;font-size:12px;letter-spacing:.34em;text-indent:.34em;animation:pulse 2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.42}50%{opacity:1}}
+  #hud{position:fixed;inset:18px 18px auto 18px;z-index:20;display:flex;justify-content:space-between;gap:12px;pointer-events:none;transition:opacity .9s ease}
+  #hud.ghost{opacity:0}
+  .panel{border:1px solid rgba(255,255,255,.13);background:rgba(2,6,23,.58);backdrop-filter:blur(12px);padding:12px 14px;box-shadow:0 18px 60px rgba(0,0,0,.38);min-width:156px}
+  .k{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#8aa0bc}
+  .v{margin-top:5px;font-size:18px;font-weight:900;letter-spacing:.04em}
+  #safe{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:20;color:#73849f;font-size:10px;letter-spacing:.22em;text-align:center;white-space:nowrap;pointer-events:none}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 48%,rgba(0,0,5,.72) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div class="panel"><div class="k">synthetic ticker</div><div class="v" id="ticker">SIM</div></div>
+  <div class="panel"><div class="k">signal</div><div class="v" id="signal">WAIT</div></div>
+  <div class="panel"><div class="k">200 dma gap</div><div class="v" id="gap">0.0%</div></div>
+</div>
+<div id="safe">SIMULATED DATA · EDUCATIONAL VISUALIZATION · NOT FINANCIAL ADVICE</div>
+<div id="boot">
+  <h1>MARKET SIGNAL</h1>
+  <div class="sub">a 3D candlestick city with 20/50/200 DMA ribbons, volume towers, RSI heat, MACD waves, and buy-zone flashes</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+if(typeof THREE==='undefined'){
+  document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+}
+</script>
+<script>
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';   // offline frame-by-frame rendering via window.__tick(dt)
+const scenario=PARAMS.get('scenario')||'recovery';
+const CAM=PARAMS.get('cam')||'orbit';
+const SEED=(parseInt(PARAMS.get('seed')||'1',10)||1)>>>0;
+const SPEED=+(PARAMS.get('speed')||1);
+const BARS=260;
+function rngFactory(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+let rnd=rngFactory(SEED);
+function clamp(x,a,b){return Math.max(a,Math.min(b,x))}
+function smooth(a,b,x){x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x)}
+function avg(arr,i,n){let s=0,c=0;for(let k=Math.max(0,i-n+1);k<=i;k++){s+=arr[k].close;c++}return s/c}
+function setText(id,s){const e=document.getElementById(id);if(e)e.textContent=s}
+function webglOK(){try{const c=document.createElement('canvas');return !!(window.WebGLRenderingContext&&(c.getContext('webgl')||c.getContext('experimental-webgl')))}catch(e){return false}}
+if(typeof THREE==='undefined'||!webglOK()){window.__FATAL__='WebGL unavailable';window.__READY__=true;throw new Error('WebGL unavailable')}
+
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance',preserveDrawingBuffer:FIXED});
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+renderer.outputEncoding=THREE.sRGBEncoding;renderer.shadowMap.enabled=true;renderer.setClearColor(0x020617,1);
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.fog=new THREE.FogExp2(0x020617,.023);
+const camera=new THREE.PerspectiveCamera(54,innerWidth/innerHeight,.08,900);
+scene.add(new THREE.HemisphereLight(0xb9e8ff,0x020617,1.6));
+const sun=new THREE.DirectionalLight(0xffffff,2.0);sun.position.set(-16,30,18);sun.castShadow=true;scene.add(sun);
+const glow=new THREE.PointLight(0x22c55e,2.2,80);glow.position.set(0,9,10);scene.add(glow);
+const world=new THREE.Group();scene.add(world);
+
+const matUp=new THREE.MeshStandardMaterial({color:0x22c55e,emissive:0x052e16,emissiveIntensity:.24,roughness:.42,metalness:.1});
+const matDn=new THREE.MeshStandardMaterial({color:0xf43f5e,emissive:0x450a0a,emissiveIntensity:.24,roughness:.42,metalness:.1});
+const matVol=new THREE.MeshStandardMaterial({color:0x334155,roughness:.62,metalness:.06,transparent:true,opacity:.72});
+const matBuy=new THREE.MeshStandardMaterial({color:0xbef264,emissive:0x65a30d,emissiveIntensity:.7,roughness:.35,metalness:.08,transparent:true,opacity:.72});
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(86,34),new THREE.MeshStandardMaterial({color:0x07111f,roughness:.7,metalness:.12}));floor.rotation.x=-Math.PI/2;floor.position.y=-.05;floor.receiveShadow=true;world.add(floor);
+const grid=new THREE.GridHelper(86,43,0x155e75,0x0f172a);grid.material.opacity=.38;grid.material.transparent=true;world.add(grid);
+const tmpM=new THREE.Matrix4(),tmpP=new THREE.Vector3(),tmpQ=new THREE.Quaternion(),tmpS=new THREE.Vector3(),tmpE=new THREE.Euler();
+function setInst(mesh,i,x,y,z,sx,sy,sz,ry=0){tmpP.set(x,y,z);tmpE.set(0,ry,0);tmpQ.setFromEuler(tmpE);tmpS.set(sx,sy,sz);tmpM.compose(tmpP,tmpQ,tmpS);mesh.setMatrixAt(i,tmpM)}
+function line(color,opacity=1,width=1){return new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color,transparent:opacity<1,opacity,linewidth:width}))}
+
+function makeTape(){
+  const out=[];let price=100+rnd()*20;
+  for(let i=0;i<BARS;i++){
+    let drift=.05,vol=1.2;
+    const x=i/(BARS-1);
+    if(scenario==='bear'){drift=-.05;vol=1.7}
+    if(scenario==='squeeze'){drift=.02+smooth(.45,.9,x)*.32;vol=1.8}
+    if(scenario==='crash'){drift=.08-smooth(.38,.52,x)*1.1+smooth(.62,.9,x)*.22;vol=2.2}
+    if(scenario==='goldencross'){drift=-.08+smooth(.35,.8,x)*.28;vol=1.45}
+    if(scenario==='recovery'){drift=-.08+smooth(.28,.55,x)*.2+smooth(.62,.9,x)*.16;vol=1.35}
+    const noise=(rnd()-.5)*vol;
+    const open=price;
+    price=Math.max(18,price+drift+noise);
+    const close=price;
+    const high=Math.max(open,close)+rnd()*vol*1.3;
+    const low=Math.min(open,close)-rnd()*vol*1.3;
+    const volume=80+rnd()*140+Math.abs(close-open)*80+(scenario==='crash'&&x>.35&&x<.62?300:0);
+    out.push({open,close,high,low,volume});
+  }
+  return out;
+}
+const tape=makeTape();
+const closes=tape.map(d=>d.close), minP=Math.min(...tape.map(d=>d.low)), maxP=Math.max(...tape.map(d=>d.high));
+function yPrice(p){return (p-minP)/(maxP-minP)*17+1.5}
+function xBar(i){return (i-BARS/2)*.27}
+const ma20=tape.map((_,i)=>avg(tape,i,20)),ma50=tape.map((_,i)=>avg(tape,i,50)),ma200=tape.map((_,i)=>avg(tape,i,200));
+let buyIndex=0;for(let i=1;i<BARS;i++){if(tape[i-1].close<ma200[i-1]&&tape[i].close>ma200[i]){buyIndex=i;break}}if(!buyIndex)for(let i=1;i<BARS;i++){if(ma20[i-1]<ma50[i-1]&&ma20[i]>ma50[i]){buyIndex=i;break}}if(!buyIndex)buyIndex=Math.floor(BARS*.68);
+setText('ticker',scenario.toUpperCase().slice(0,8));
+
+const bodyUp=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),matUp,BARS);
+const bodyDn=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),matDn,BARS);
+const wick=new THREE.InstancedMesh(new THREE.BoxGeometry(.08,1,.08),new THREE.MeshStandardMaterial({color:0xcbd5e1,roughness:.45,metalness:.06}),BARS);
+const vol=new THREE.InstancedMesh(new THREE.BoxGeometry(.18,1,.55),matVol,BARS);
+const buy=new THREE.InstancedMesh(new THREE.BoxGeometry(.28,.18,6.4),matBuy,8);
+for(const m of [bodyUp,bodyDn,wick,vol,buy]){m.castShadow=true;m.receiveShadow=true;world.add(m)}
+function buildStatic(){
+  let up=0,dn=0;
+  for(let i=0;i<BARS;i++){
+    const d=tape[i],x=xBar(i),yo=yPrice(d.open),yc=yPrice(d.close),yh=yPrice(d.high),yl=yPrice(d.low),isUp=d.close>=d.open;
+    const h=Math.max(.08,Math.abs(yc-yo)),cy=(yo+yc)/2;
+    if(isUp){setInst(bodyUp,up++,x,cy,0,.18,h,.62);setInst(bodyDn,dn++,999,999,999,1,1,1)}
+    else{setInst(bodyDn,dn++,x,cy,0,.18,h,.62);setInst(bodyUp,up++,999,999,999,1,1,1)}
+    setInst(wick,i,x,(yh+yl)/2,0,.06,Math.max(.1,yh-yl),.06);
+    setInst(vol,i,x,.18,-6.3,.2,clamp(d.volume/120,.35,4.2),.58);
+  }
+  for(let i=0;i<8;i++){const x=xBar(buyIndex+i*2-7);setInst(buy,i,x,.16,0,1,1,1)}
+  for(const m of [bodyUp,bodyDn,wick,vol,buy])m.instanceMatrix.needsUpdate=true;
+}
+buildStatic();
+const l20=line(0xfbbf24,.95),l50=line(0x38bdf8,.95),l200=line(0xec4899,.95),cursor=line(0xffffff,.65);
+world.add(l20,l50,l200,cursor);
+const rsi=line(0xa78bfa,.9),macd=line(0x22c55e,.9);world.add(rsi,macd);
+function updateLine(obj,arr,last,z,scale=1,off=0){
+  const pts=[];for(let i=0;i<=last;i++)pts.push(new THREE.Vector3(xBar(i),yPrice(arr[i])*scale+off,z));
+  obj.geometry.dispose();obj.geometry=new THREE.BufferGeometry().setFromPoints(pts);
+}
+function updateIndicator(obj,last,z,y0,colorish){
+  const pts=[];for(let i=0;i<=last;i++){const v=colorish==='rsi'?50+Math.sin(i*.12+SEED)*28+(closes[i]-ma50[i]):(ma20[i]-ma50[i])*6;pts.push(new THREE.Vector3(xBar(i),y0+clamp(v/100,-1,1)*2,z))}
+  obj.geometry.dispose();obj.geometry=new THREE.BufferGeometry().setFromPoints(pts);
+}
+const marker=new THREE.Mesh(new THREE.ConeGeometry(.48,1.2,24),matBuy);marker.rotation.x=Math.PI;marker.castShadow=true;world.add(marker);
+let ac=null,started=false;
+function initAudio(){ac=new (window.AudioContext||window.webkitAudioContext)();const g=ac.createGain();g.gain.value=.2;g.connect(ac.destination);const o=ac.createOscillator();o.type='triangle';o.frequency.value=scenario==='crash'?88:scenario==='squeeze'?176:132;o.connect(g);o.start();}
+function tickSound(v){if(!ac)return;const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type='sine';o.frequency.value=180+v*140;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.08,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+.16);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.18)}
+let lastBar=-1;
+let elapsedT=0,lastNow=0;
+function frame(){
+  const t=elapsedT*SPEED,phase=(t*.055)%1,last=clamp(Math.floor(phase*(BARS-1)),2,BARS-1);
+  updateLine(l20,ma20,last,.65);updateLine(l50,ma50,last,1.05);updateLine(l200,ma200,last,1.45);
+  updateIndicator(rsi,last,-3.8,.7,'rsi');updateIndicator(macd,last,-4.8,.65,'macd');
+  cursor.geometry.dispose();cursor.geometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(xBar(last),0,-1.2),new THREE.Vector3(xBar(last),22,-1.2)]);
+  const gap=(tape[last].close/ma200[last]-1)*100;
+  const sig=last>=buyIndex&&last<buyIndex+30?'BUY ZONE':ma20[last]>ma50[last]?'UPTREND':gap<0?'BELOW 200':'WATCH';
+  setText('signal',sig);setText('gap',(gap>=0?'+':'')+gap.toFixed(1)+'%');
+  marker.position.set(xBar(buyIndex),yPrice(tape[buyIndex].low)-.7,.1);marker.scale.setScalar(1+Math.sin(t*5)*.08);
+  glow.color.set(sig==='BUY ZONE'?0xbef264:sig==='UPTREND'?0x22c55e:0xfb7185);
+  if(last!==lastBar&&started&&last%8===0)tickSound(Math.abs(tape[last].close-tape[last].open));lastBar=last;
+  const a=t*.2;
+  if(CAM==='close')camera.position.lerp(new THREE.Vector3(xBar(last)-5,11,16),.05);
+  else if(CAM==='top')camera.position.lerp(new THREE.Vector3(0,32,.1),.05);
+  else camera.position.lerp(new THREE.Vector3(Math.sin(a)*34,15+Math.sin(t*.25)*3,Math.cos(a)*28),.04);
+  camera.lookAt(xBar(last)*.15,7,0);
+  renderer.render(scene,camera);
+}
+window.__tick=(dt)=>{elapsedT+=dt;frame()};
+function render(now){requestAnimationFrame(render);now=now||0;elapsedT+=Math.min(.05,(now-lastNow)/1000||.016);lastNow=now;frame()}
+function start(){if(started)return;started=true;try{initAudio();if(ac&&ac.state==='suspended')ac.resume()}catch(e){}document.getElementById('boot').classList.add('gone');if(PARAMS.get('hud')!=='0'){const h=document.getElementById('hud');h.classList.remove('ghost');setTimeout(()=>h.classList.add('ghost'),4200)}}
+addEventListener('pointerdown',start);addEventListener('keydown',e=>{if(e.key.toLowerCase()==='h')document.getElementById('hud').classList.toggle('ghost')});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+if(PARAMS.get('hud')==='0')document.getElementById('hud').style.display='none';
+if(PARAMS.get('autostart')==='1')setTimeout(start,120);
+window.__start=start;if(!FIXED)requestAnimationFrame(render);window.__READY__=true;
+</script>
+</body>
+</html>

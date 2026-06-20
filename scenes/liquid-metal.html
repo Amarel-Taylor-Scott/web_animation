@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Liquid Metal — Raymarched Distance Field</title>
+<!-- ============================================================
+  LIQUID METAL — raymarched signed-distance metaballs: chrome
+  blobs merging/splitting under a procedural studio environment,
+  with true inter-blob reflections (second march along the
+  reflected ray), fresnel, AO, and an iridescent pearl mode.
+  Adaptive internal resolution keeps recordings smooth on any GPU.
+
+  Params: ?autostart=1 ?seed=N ?hud=0 ?brand=TEXT
+          ?mode=mercury|gold|copper|obsidian|pearl
+          ?cam=orbit|macro|top|front
+          ?speed=1 ?quality=1
+  Live keys: 1-5 material · C camera · H HUD
+   ============================================================ -->
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#05060a}
+  body{font-family:Inter,system-ui,Segoe UI,sans-serif;color:#eaf2ff}
+  canvas{display:block;width:100vw;height:100vh}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;background:radial-gradient(circle at 50% 38%,rgba(40,44,58,.55),rgba(4,5,9,.94) 75%);transition:opacity 1s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-size:clamp(38px,7.4vw,96px);line-height:.94;font-weight:950;text-transform:uppercase;letter-spacing:.14em;text-indent:.14em;background:linear-gradient(180deg,#fff,#cdd6e4 46%,#5b6b85);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 30px rgba(205,214,228,.3))}
+  #boot .sub{max-width:720px;color:#9fb0cc;font-size:clamp(13px,1.7vw,19px);letter-spacing:.07em;line-height:1.55}
+  #boot .start{margin-top:12px;color:#dbe6f5;font-size:12px;letter-spacing:.34em;text-indent:.34em;animation:pulse 2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.4}50%{opacity:1}}
+  #hud{position:fixed;left:18px;right:18px;top:18px;z-index:20;display:flex;justify-content:space-between;gap:14px;pointer-events:none;transition:opacity .9s ease}
+  #hud.ghost{opacity:0}
+  .panel{border:1px solid rgba(255,255,255,.13);background:rgba(5,7,13,.55);backdrop-filter:blur(12px);padding:12px 14px;box-shadow:0 18px 60px rgba(0,0,0,.4)}
+  .k{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#8aa0bd}
+  .v{margin-top:5px;font-size:17px;font-weight:900;letter-spacing:.05em}
+  #keys{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:20;color:#7e90ab;font-size:10px;letter-spacing:.2em;white-space:nowrap;pointer-events:none}
+  #keys span{color:#dbeafe}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,4,.6) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div class="panel"><div class="k">distance field</div><div class="v" id="title">MERCURY</div></div>
+  <div class="panel"><div class="k">renderer</div><div class="v" id="metric">—</div></div>
+</div>
+<div id="keys"><span>1-5</span> material&nbsp;&nbsp;|&nbsp;&nbsp;<span>C</span> camera&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span> HUD</div>
+<div id="boot">
+  <h1>LIQUID METAL</h1>
+  <div class="sub">One distance field, raymarched live — chrome blobs merge and split with true reflections of each other. No mesh, no footage, just math.</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+<canvas id="c"></canvas>
+
+<script>
+const PARAMS=new URLSearchParams(location.search);
+const MODES=['mercury','gold','copper','obsidian','pearl'];
+const CAMS=['orbit','macro','top','front'];
+let mode=MODES.includes(PARAMS.get('mode'))?PARAMS.get('mode'):'mercury';
+let camMode=CAMS.includes(PARAMS.get('cam'))?PARAMS.get('cam'):'orbit';
+let speed=+(PARAMS.get('speed')||1)||1;
+let quality=Math.max(.4,Math.min(2,+(PARAMS.get('quality')||1)||1));
+let seed=(parseInt(PARAMS.get('seed')||'1',10)||1)>>>0;
+const FIXED=PARAMS.get('fixedstep')==='1';
+const T0=4.4;
+function setText(id,s){const e=document.getElementById(id);if(e)e.textContent=s}
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:34px;left:50%;transform:translateX(-50%);z-index:15;'+
+    'font-family:Georgia,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;'+
+    'text-indent:.3em;color:rgba(219,230,245,.6);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(219,230,245,.3)';
+  document.body.appendChild(b);
+})();
+
+const cv=document.getElementById('c');
+const GLATTR={antialias:false,preserveDrawingBuffer:FIXED};
+let gl=cv.getContext('webgl2',GLATTR);
+const isGL2=!!gl;
+if(!gl)gl=cv.getContext('webgl',GLATTR)||cv.getContext('experimental-webgl',GLATTR);
+function fatal(title,msg){
+  window.__FATAL__=title;window.__READY__=true;
+  const b=document.getElementById('boot');
+  b.querySelector('h1').textContent='NO RENDERER';
+  b.querySelector('.sub').textContent=msg;
+  b.querySelector('.start').textContent=title;
+  throw new Error(title);
+}
+if(!gl)fatal('WEBGL unavailable','This raymarcher needs a WebGL canvas. Use desktop Chrome with hardware acceleration, or record through record_scene.py (software GPU).');
+
+const STEPS=quality>=1.3?96:72;
+let iscale=FIXED?Math.min(.95,.62*quality):Math.min(.85,.3*quality);
+
+const VS='attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
+const FS=`precision highp float;
+#define NB 7
+#define STEPS ${STEPS}
+uniform vec2 r;uniform float t,md,sd,camf;
+float h1(float n){return fract(sin(n*127.1+sd*31.7)*43758.5453);}
+float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
+vec3 blob(int i){
+  float fi=float(i);
+  float p1=h1(fi*3.1)*6.28,p2=h1(fi*5.7)*6.28,p3=h1(fi*9.3)*6.28;
+  float s1=.5+h1(fi*7.7)*.5,s2=.4+h1(fi*11.3)*.5,s3=.45+h1(fi*13.1)*.5;
+  return vec3(sin(t*s1+p1)*1.35,sin(t*s2+p2)*.95,sin(t*s3+p3)*1.15);
+}
+float map(vec3 p){
+  float d=1e9;
+  for(int i=0;i<NB;i++){
+    float rad=.34+h1(float(i)*17.3)*.3;
+    d=smin(d,length(p-blob(i))-rad,.5);
+  }
+  return d;
+}
+vec3 calcN(vec3 p){
+  vec2 e=vec2(.004,-.004);
+  return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));
+}
+float march(vec3 ro,vec3 rd,out vec3 hp){
+  float d=0.;
+  for(int i=0;i<STEPS;i++){
+    hp=ro+rd*d;
+    float m=map(hp);
+    if(m<.0022*(1.+d*.4))return d;
+    d+=m*.9;
+    if(d>14.)break;
+  }
+  return -1.;
+}
+vec3 env(vec3 rd){
+  float y=rd.y;
+  vec3 base=mix(vec3(.015,.016,.022),vec3(.10,.115,.15),smoothstep(-1.,1.,y));
+  float s1=smoothstep(.18,.02,abs(y-.42));
+  float s2=smoothstep(.12,.01,abs(y+.06));
+  float s3=smoothstep(.2,.03,abs(y-.78));
+  float az=atan(rd.z,rd.x);
+  float panel=.6+.4*sin(az*2.+1.7);
+  vec3 warm=vec3(1.,.93,.82),cool=vec3(.8,.9,1.);
+  vec3 e=base+s1*warm*1.5*panel+s2*cool*.9*(1.-panel*.4)+s3*warm*.7;
+  if(md==1.)e*=vec3(1.,.78,.45);
+  if(md==2.)e*=vec3(1.,.62,.42);
+  if(md==3.)e=e*.55+vec3(.01);
+  if(md==4.)e*=vec3(.95,.97,1.05);
+  return e;
+}
+vec3 tint(){
+  if(md==1.)return vec3(1.,.76,.36);
+  if(md==2.)return vec3(.98,.6,.42);
+  if(md==3.)return vec3(.32,.34,.4);
+  if(md==4.)return vec3(.92,.95,1.);
+  return vec3(.95,.97,1.);
+}
+vec3 shade(vec3 p,vec3 n,vec3 rd,float withRefl){
+  vec3 refl=reflect(rd,n);
+  float fr=pow(1.-max(dot(-rd,n),0.),5.);
+  float F0=md==3.?.35:.92;
+  float F=F0+(1.-F0)*fr;
+  float ao=clamp(map(p+n*.25)/.25,0.,1.)*.5+clamp(map(p+n*.6)/.6,0.,1.)*.5;
+  vec3 c=env(refl)*tint()*F*(.45+.55*ao);
+  if(md==4.){                                     // pearl: thin-film iridescence
+    float ang=max(dot(-rd,n),0.);
+    vec3 irid=.5+.5*cos(6.28*(vec3(1.,.66,.33)*2.2*ang+vec3(0.,.33,.67)));
+    c+=irid*.22*(1.-fr)*ao;
+    c+=env(refl)*.15;
+  }
+  if(withRefl>.5){                                // one true bounce: blobs reflect blobs
+    vec3 hp2;
+    float d2=march(p+n*.012+refl*.012,refl,hp2);
+    if(d2>0.){
+      vec3 n2=calcN(hp2);
+      vec3 refl2=reflect(refl,n2);
+      float fr2=pow(1.-max(dot(-refl,n2),0.),5.);
+      c=mix(c,env(refl2)*tint()*tint()*(F0+(1.-F0)*fr2),.85*F);
+    }
+  }
+  float spec=pow(max(dot(refl,normalize(vec3(.5,.8,.2))),0.),60.);
+  c+=spec*tint()*.6;
+  return c;
+}
+void main(){
+  vec2 uv=(gl_FragCoord.xy*2.-r)/r.y;
+  float ca=t*.2;
+  vec3 ro,ta=vec3(0.);
+  if(camf==1.){ro=vec3(cos(ca*1.1)*2.7,sin(t*.27)*.9,sin(ca*1.1)*2.7);}
+  else if(camf==2.){ro=vec3(sin(ca*.5)*1.2,4.6,cos(ca*.5)*1.2);ta=vec3(0.,-.4,0.);}
+  else if(camf==3.){ro=vec3(sin(t*.1)*.6,sin(t*.13)*.5,4.4+sin(t*.07)*.5);}
+  else{ro=vec3(cos(ca)*4.4,.5+sin(t*.17)*.9,sin(ca)*4.4);}
+  vec3 ww=normalize(ta-ro),uu=normalize(cross(vec3(0,1,0),ww)),vv=cross(ww,uu);
+  vec3 rd=normalize(uu*uv.x+vv*uv.y+ww*1.6);
+  vec3 hp;
+  float d=march(ro,rd,hp);
+  vec3 col;
+  if(d>0.){
+    vec3 n=calcN(hp);
+    col=shade(hp,n,rd,1.);
+  }else{
+    col=env(rd)*.5;
+    float glow=0.;vec3 p2;
+    float dd=0.;
+    for(int i=0;i<24;i++){p2=ro+rd*dd;float m=map(p2);glow+=exp(-m*6.)*.05;dd+=.45;}
+    col+=tint()*glow*.4;                           // faint aura around the field
+  }
+  col=1.-exp(-col*1.6);
+  col=pow(col,vec3(.4545));
+  gl_FragColor=vec4(col,1.);
+}`;
+const BLIT=`precision highp float;varying vec2 v;uniform sampler2D s;uniform vec2 r;uniform float t;
+float g(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233))+t*7.)*43758.5453);}
+void main(){
+  vec2 off=(v-.5)*.0016;
+  vec3 c=vec3(texture2D(s,v+off).r,texture2D(s,v).g,texture2D(s,v-off).b);
+  float vig=smoothstep(1.55,.45,length((v-.5)*vec2(r.x/r.y,1.)*2.));
+  c*=.35+.65*vig;
+  c+=(g(v*r)-.5)*.025;
+  gl_FragColor=vec4(c,1.);
+}`;
+function compile(vsrc,fsrc){
+  function sh(ty,src){const s=gl.createShader(ty);gl.shaderSource(s,src);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))fatal('SHADER ERROR',gl.getShaderInfoLog(s)||'compile failed');return s}
+  const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vsrc));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fsrc));
+  gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))fatal('PROGRAM ERROR',gl.getProgramInfoLog(p)||'link failed');
+  return p;
+}
+const prog=compile(VS,FS),blit=compile(VS,BLIT);
+const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+function bindAttr(p){const l=gl.getAttribLocation(p,'p');gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,2,gl.FLOAT,false,0,0)}
+const U={r:gl.getUniformLocation(prog,'r'),t:gl.getUniformLocation(prog,'t'),md:gl.getUniformLocation(prog,'md'),sd:gl.getUniformLocation(prog,'sd'),camf:gl.getUniformLocation(prog,'camf')};
+const BU={s:gl.getUniformLocation(blit,'s'),r:gl.getUniformLocation(blit,'r'),t:gl.getUniformLocation(blit,'t')};
+let W=0,H=0,fbo=null,tex=null,fw=0,fh=0;
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  W=Math.floor(innerWidth*dpr);H=Math.floor(innerHeight*dpr);
+  cv.width=W;cv.height=H;
+  fw=Math.max(150,Math.floor(W*iscale));fh=Math.max(260,Math.floor(H*iscale));
+  if(tex)gl.deleteTexture(tex);if(fbo)gl.deleteFramebuffer(fbo);
+  tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,fw,fh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+addEventListener('resize',resize);resize();
+
+/* ---------- audio: deep drone + scheduled liquid blips ---------- */
+let ac=null,master=null,started=false,blipT=0,blipI=0;
+function h1(n){const x=Math.sin(n*127.1+seed*31.7)*43758.5453;return x-Math.floor(x)}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  master=ac.createGain();master.gain.value=.4;
+  const comp=ac.createDynamicsCompressor();master.connect(comp);comp.connect(ac.destination);
+  [[50,.07],[50.6,.06],[100.3,.02]].forEach(([f,g0])=>{
+    const o=ac.createOscillator();o.type='sine';o.frequency.value=f;
+    const g=ac.createGain();g.gain.value=g0;
+    o.connect(g);g.connect(master);o.start();
+  });
+  const lfo=ac.createOscillator(),lg=ac.createGain();
+  lfo.frequency.value=.11;lg.gain.value=.03;
+  const carrier=ac.createGain();carrier.gain.value=.0001;
+  lfo.connect(lg);lg.connect(carrier.gain);
+  const o2=ac.createOscillator();o2.type='triangle';o2.frequency.value=150;
+  o2.connect(carrier);carrier.connect(master);o2.start();lfo.start();
+  blipT=ac.currentTime+.6;
+}
+function scheduleBlips(){
+  if(!ac||ac.state!=='running')return;
+  while(blipT<ac.currentTime+.25){
+    const i=blipI++;
+    const o=ac.createOscillator();o.type='sine';
+    const f0=210+h1(i*3.3)*240;
+    o.frequency.setValueAtTime(f0,blipT);
+    o.frequency.exponentialRampToValueAtTime(f0*.38,blipT+.16);
+    const g=ac.createGain();
+    g.gain.setValueAtTime(.0001,blipT);
+    g.gain.exponentialRampToValueAtTime(.1,blipT+.014);
+    g.gain.exponentialRampToValueAtTime(.0001,blipT+.42);
+    o.connect(g);g.connect(master);o.start(blipT);o.stop(blipT+.5);
+    blipT+=(.5+h1(i*7.7)*1.5)/speed;
+  }
+}
+
+/* ---------- render core + loop (adaptive internal resolution) ---------- */
+let elapsed=0,last=0,fpsE=30,fpsShown=0,adaptT=0;
+function renderFrame(t){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.viewport(0,0,fw,fh);
+  gl.useProgram(prog);bindAttr(prog);
+  gl.uniform2f(U.r,fw,fh);gl.uniform1f(U.t,t);
+  gl.uniform1f(U.md,MODES.indexOf(mode));gl.uniform1f(U.sd,seed%1000);
+  gl.uniform1f(U.camf,CAMS.indexOf(camMode));
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.viewport(0,0,W,H);
+  gl.useProgram(blit);bindAttr(blit);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.uniform1i(BU.s,0);gl.uniform2f(BU.r,W,H);gl.uniform1f(BU.t,t);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+window.__tick=(dt)=>{elapsed+=dt;renderFrame((elapsed+T0)*speed)};
+function loop(now){
+  requestAnimationFrame(loop);
+  now=now||0;const dt=Math.min(.05,(now-last)/1000||.016);last=now;
+  elapsed+=dt;const t=(elapsed+T0)*speed;
+  fpsE=fpsE*.92+(1/Math.max(dt,.001))*.08;
+  if(now-adaptT>700){adaptT=now;
+    if(fpsE<24&&iscale>.2){iscale=Math.max(.2,iscale*.84);resize()}
+    else if(fpsE>46&&iscale<Math.min(.9,.45*quality+.25)){iscale=Math.min(.9,iscale*1.12);resize()}
+  }
+  if(now-fpsShown>500){fpsShown=now;setText('metric',(isGL2?'WEBGL2':'WEBGL1')+' · '+STEPS+' STEPS · '+Math.round(fpsE)+' FPS')}
+  renderFrame(t);
+  scheduleBlips();
+}
+function start(){
+  if(started)return;started=true;
+  try{initAudio();if(ac&&ac.state==='suspended')ac.resume()}catch(e){console.warn('audio disabled',e)}
+  document.getElementById('boot').classList.add('gone');
+  if(PARAMS.get('hud')!=='0'){const h=document.getElementById('hud');h.classList.remove('ghost');setTimeout(()=>h.classList.add('ghost'),4200)}
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h')document.getElementById('hud').classList.toggle('ghost');
+  if(k==='c')camMode=CAMS[(CAMS.indexOf(camMode)+1)%CAMS.length];
+  const i='12345'.indexOf(k);
+  if(i>=0){mode=MODES[i];setText('title',mode.toUpperCase())}
+});
+if(PARAMS.get('hud')==='0'){document.getElementById('hud').style.display='none';document.getElementById('keys').style.display='none'}
+if(PARAMS.get('autostart')==='1')setTimeout(start,120);
+window.__start=start;
+setText('title',mode.toUpperCase());
+if(!FIXED)requestAnimationFrame(loop);
+window.__READY__=true;
+</script>
+</body>
+</html>

@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neon Metropolis — Bloom City</title>
+<!-- ============================================================
+  NEON METROPOLIS — first scene on the vendored r128 extras stack:
+  THREE.UnrealBloomPass (real HDR-style bloom via EffectComposer)
+  and THREE.Reflector (true planar mirror) as a rain-wet street.
+  Original abstract neon city — no real brands, no readable signs.
+
+  Params: ?autostart=1 ?seed=N ?hud=0 ?brand=TEXT
+          ?mode=midnight|sunset|rain|vapor|blackout
+          ?cam=street|aerial|orbit|skyline
+          ?speed=1 ?bloom=1.1 (strength, 0 disables the composer)
+  Live keys: 1-5 mode · C camera · H HUD
+   ============================================================ -->
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#05030c}
+  body{font-family:Inter,system-ui,Segoe UI,sans-serif;color:#f2eaff}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;background:radial-gradient(circle at 50% 38%,rgba(56,20,80,.55),rgba(4,2,10,.94) 75%);transition:opacity 1s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-size:clamp(38px,7.4vw,96px);line-height:.94;font-weight:950;text-transform:uppercase;letter-spacing:.14em;text-indent:.14em;background:linear-gradient(180deg,#fff,#ff7ad9 46%,#3b1bdb);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 30px rgba(255,122,217,.35))}
+  #boot .sub{max-width:720px;color:#b9a8d4;font-size:clamp(13px,1.7vw,19px);letter-spacing:.07em;line-height:1.55}
+  #boot .start{margin-top:12px;color:#8ef0ff;font-size:12px;letter-spacing:.34em;text-indent:.34em;animation:pulse 2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.4}50%{opacity:1}}
+  #hud{position:fixed;left:18px;right:18px;top:18px;z-index:20;display:flex;justify-content:space-between;gap:14px;pointer-events:none;transition:opacity .9s ease}
+  #hud.ghost{opacity:0}
+  .panel{border:1px solid rgba(255,255,255,.13);background:rgba(8,4,18,.55);backdrop-filter:blur(12px);padding:12px 14px;box-shadow:0 18px 60px rgba(0,0,0,.4)}
+  .k{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#9a8ab8}
+  .v{margin-top:5px;font-size:17px;font-weight:900;letter-spacing:.05em}
+  #keys{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:20;color:#8a7ba6;font-size:10px;letter-spacing:.2em;white-space:nowrap;pointer-events:none}
+  #keys span{color:#e9d5ff}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 48%,rgba(2,0,8,.66) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div class="panel"><div class="k">neon district</div><div class="v" id="title">MIDNIGHT</div></div>
+  <div class="panel"><div class="k">post chain</div><div class="v" id="metric">—</div></div>
+</div>
+<div id="keys"><span>1-5</span> mood&nbsp;&nbsp;|&nbsp;&nbsp;<span>C</span> camera&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span> HUD</div>
+<div id="boot">
+  <h1>NEON CITY</h1>
+  <div class="sub">An original neon district with real HDR bloom and a true mirror-wet street — procedural towers, glyph signs that spell nothing, rain that never stops.</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+if(typeof THREE==='undefined'){
+  document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+}
+</script>
+<script src="../vendor/three.r128.extras.js"></script>
+<script>
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';
+const TAU=Math.PI*2;
+const MODES=['midnight','sunset','rain','vapor','blackout'];
+const CAMS=['street','aerial','orbit','skyline'];
+let mode=MODES.includes(PARAMS.get('mode'))?PARAMS.get('mode'):'midnight';
+let camMode=CAMS.includes(PARAMS.get('cam'))?PARAMS.get('cam'):'street';
+let speed=+(PARAMS.get('speed')||1)||1;
+let bloomStrength=PARAMS.get('bloom')===null?1.1:Math.max(0,Math.min(2.5,+PARAMS.get('bloom')||0));
+let seed=(parseInt(PARAMS.get('seed')||'1',10)||1)>>>0;
+const T0=6.2;
+function rngFactory(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+let rnd=rngFactory(seed);
+function hash(i){const x=Math.sin(i*127.1+seed*31.7)*43758.5453123;return x-Math.floor(x);}
+function setText(id,s){const e=document.getElementById(id);if(e)e.textContent=s}
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:34px;left:50%;transform:translateX(-50%);z-index:15;'+
+    'font-family:Georgia,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;'+
+    'text-indent:.3em;color:rgba(142,240,255,.6);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(142,240,255,.3)';
+  document.body.appendChild(b);
+})();
+function webglOK(){try{const c=document.createElement('canvas');return !!(window.WebGLRenderingContext&&(c.getContext('webgl')||c.getContext('experimental-webgl')))}catch(e){return false}}
+if(typeof THREE==='undefined'||!webglOK()){
+  window.__FATAL__='WEBGL unavailable';
+  document.querySelector('#boot .sub').textContent='This scene needs WebGL. Open it in desktop Chrome with hardware acceleration, or record through record_scene.py.';
+  window.__READY__=true;
+  throw new Error('WebGL unavailable');
+}
+const HASEXTRAS=typeof THREE.UnrealBloomPass!=='undefined'&&typeof THREE.Reflector!=='undefined';
+
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance',preserveDrawingBuffer:FIXED});
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.outputEncoding=THREE.sRGBEncoding;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.05;
+renderer.setClearColor(0x05030c,1);
+document.body.appendChild(renderer.domElement);
+
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,.1,600);
+
+const PALETTES={
+  midnight:{fog:0x070512,sky:0x0a0618,neon:[0x22e6ff,0xff3ec8,0xb84dff,0x57ffb0],amb:.34},
+  sunset:{fog:0x180a14,sky:0x2a0f1a,neon:[0xffa53e,0xff4e7a,0xffd84d,0x57c8ff],amb:.4},
+  rain:{fog:0x05060e,sky:0x05070f,neon:[0x35c8ff,0x4d6bff,0xff5ad0,0x9fffe0],amb:.3},
+  vapor:{fog:0x120822,sky:0x180b2c,neon:[0xff71ce,0x01cdfe,0xb967ff,0x05ffa1],amb:.38},
+  blackout:{fog:0x030308,sky:0x020206,neon:[0xffc46b,0x22e6ff,0xff3ec8,0x57ffb0],amb:.16}
+};
+let pal=PALETTES[mode];
+scene.fog=new THREE.FogExp2(pal.fog,.022);
+scene.background=new THREE.Color(pal.sky);
+const amb=new THREE.HemisphereLight(0x6a5a9a,0x0a0612,pal.amb);scene.add(amb);
+const moon=new THREE.DirectionalLight(0x7a8ccc,.5);moon.position.set(-30,60,20);scene.add(moon);
+
+/* ---------- glyph sign texture: abstract blocks, spells nothing ---------- */
+function glyphTex(color){
+  const c=document.createElement('canvas');c.width=64;c.height=128;
+  const g=c.getContext('2d');
+  g.fillStyle='#05040a';g.fillRect(0,0,64,128);
+  g.fillStyle=color;
+  for(let y=8;y<120;y+=14){
+    const n=1+Math.floor(rnd()*3);
+    for(let i=0;i<n;i++){const x=6+rnd()*40,w=4+rnd()*14;g.fillRect(x,y,w,8)}
+  }
+  const t=new THREE.CanvasTexture(c);t.encoding=THREE.sRGBEncoding;return t;
+}
+
+/* ---------- city ---------- */
+const city=new THREE.Group();scene.add(city);
+const STREET_W=10, BLOCKS=15, DEPTH=190;
+function buildCity(){
+  while(city.children.length)city.remove(city.children[0]);
+  rnd=rngFactory(seed+MODES.indexOf(mode)*7919);
+  pal=PALETTES[mode];
+  scene.fog.color.setHex(pal.fog);scene.background.setHex(pal.sky);amb.intensity=pal.amb;
+  const towerMat=new THREE.MeshStandardMaterial({color:0x0b0a14,roughness:.4,metalness:.6});
+  const towers=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),towerMat,BLOCKS*2*3);
+  const M=new THREE.Matrix4(),Q=new THREE.Quaternion(),P=new THREE.Vector3(),S=new THREE.Vector3();
+  let ti=0;
+  const winGeo=new THREE.PlaneGeometry(.5,.32);
+  const winMat=new THREE.MeshBasicMaterial({color:0xbfd9ff,transparent:true,opacity:.85,side:THREE.DoubleSide});
+  const wins=new THREE.InstancedMesh(winGeo,winMat,2400);let wi=0;
+  const neonGeo=new THREE.BoxGeometry(1,.22,.22);
+  const neons=[];
+  pal.neon.forEach(col=>{
+    neons.push(new THREE.InstancedMesh(neonGeo,new THREE.MeshBasicMaterial({color:col}),140));
+  });
+  const ni=neons.map(()=>0);
+  const signs=[];
+  for(let b=0;b<BLOCKS;b++){
+    for(const side of[-1,1]){
+      const rowZ=-b*(DEPTH/BLOCKS)+20;
+      for(let k=0;k<3;k++){
+        const w=4+rnd()*7,d=4+rnd()*6,h=8+Math.pow(rnd(),1.6)*36;
+        const x=side*(STREET_W/2+2.5+k*8+rnd()*2.5),z=rowZ-rnd()*6;
+        P.set(x,h/2,z);Q.identity();S.set(w,h,d);M.compose(P,Q,S);
+        towers.setMatrixAt(ti++,M);
+        const rows=Math.min(9,Math.floor(h/3.4));
+        for(let r=0;r<rows&&wi<2400;r++){
+          if(rnd()<(mode==='blackout'?.22:.78)){
+            P.set(x+(side<0?w/2+.02:-(w/2+.02)),2.2+r*3.4,z+(rnd()-.5)*d*.6);   // street-facing face
+            Q.setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/2);
+            S.set(1,1,1);M.compose(P,Q,S);wins.setMatrixAt(wi++,M);
+          }
+        }
+        const nIdx=Math.floor(rnd()*neons.length);
+        if(ni[nIdx]<140){
+          P.set(x+(side<0?w/2+.15:-w/2-.15),1.4+rnd()*h*.7,z);
+          Q.setFromAxisAngle(new THREE.Vector3(0,0,1),Math.PI/2);
+          S.set(2+rnd()*5,1,1);M.compose(P,Q,S);
+          neons[nIdx].setMatrixAt(ni[nIdx]++,M);
+        }
+        if(rnd()<.4&&signs.length<26){
+          const col='#'+new THREE.Color(pal.neon[Math.floor(rnd()*pal.neon.length)]).getHexString();
+          const sm=new THREE.Mesh(new THREE.PlaneGeometry(2.2,4.4),
+            new THREE.MeshBasicMaterial({map:glyphTex(col),transparent:true,side:THREE.DoubleSide}));
+          sm.position.set(x+(side<0?w/2+.2:-w/2-.2),3+rnd()*12,z+(rnd()-.5)*3);
+          sm.rotation.y=Math.PI/2;
+          city.add(sm);signs.push(sm);
+        }
+      }
+    }
+  }
+  towers.instanceMatrix.needsUpdate=true;wins.count=wi;wins.instanceMatrix.needsUpdate=true;
+  city.add(towers,wins);
+  neons.forEach((n,j)=>{n.count=ni[j];n.instanceMatrix.needsUpdate=true;city.add(n)});
+  for(let i=0;i<10;i++){                              // street lamps
+    const lamp=new THREE.PointLight(pal.neon[i%pal.neon.length],.7,26);
+    lamp.position.set((i%2?-1:1)*STREET_W*.42,5,-i*19+12);
+    city.add(lamp);
+  }
+}
+buildCity();
+
+/* mirror-wet street (THREE.Reflector) with graceful fallback */
+let street;
+if(HASEXTRAS){
+  street=new THREE.Reflector(new THREE.PlaneGeometry(STREET_W,DEPTH+60),{
+    clipBias:.003,
+    textureWidth:Math.min(1024,innerWidth),
+    textureHeight:Math.min(1024,innerHeight),
+    color:0x202428
+  });
+}else{
+  street=new THREE.Mesh(new THREE.PlaneGeometry(STREET_W,DEPTH+60),
+    new THREE.MeshStandardMaterial({color:0x0a0c12,roughness:.18,metalness:.7}));
+}
+street.rotation.x=-Math.PI/2;street.position.set(0,.01,-DEPTH/2+30);scene.add(street);
+const walk=new THREE.Mesh(new THREE.PlaneGeometry(80,DEPTH+60),
+  new THREE.MeshStandardMaterial({color:0x07070d,roughness:.85,metalness:.2}));
+walk.rotation.x=-Math.PI/2;walk.position.set(0,-.02,-DEPTH/2+30);scene.add(walk);
+
+/* rain */
+const RAIN=mode==='rain'?2200:1200;
+const rp=new Float32Array(RAIN*3);
+for(let i=0;i<RAIN;i++){rp[i*3]=(rnd()-.5)*70;rp[i*3+1]=rnd()*40;rp[i*3+2]=20-rnd()*DEPTH}
+const rainGeo=new THREE.BufferGeometry();
+rainGeo.setAttribute('position',new THREE.BufferAttribute(rp,3));
+const rainPts=new THREE.Points(rainGeo,new THREE.PointsMaterial({color:0x8fb8d8,size:.07,transparent:true,opacity:mode==='blackout'?.25:.5,depthWrite:false}));
+scene.add(rainPts);
+
+/* ---------- post chain: real bloom ---------- */
+let composer=null;
+function buildComposer(){
+  if(!HASEXTRAS||bloomStrength<=0){composer=null;return}
+  composer=new THREE.EffectComposer(renderer);
+  composer.addPass(new THREE.RenderPass(scene,camera));
+  const bloom=new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),bloomStrength,.55,.22);
+  composer.addPass(bloom);
+}
+buildComposer();
+setText('metric',(HASEXTRAS?(bloomStrength>0?'UNREAL BLOOM + MIRROR STREET':'MIRROR STREET (bloom off)'):'EXTRAS MISSING — FLAT RENDER'));
+
+/* ---------- audio: synthwave drone + rain hiss ---------- */
+let ac=null,master=null,started=false,arpT=0,arpI=0;
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  master=ac.createGain();master.gain.value=.36;
+  const comp=ac.createDynamicsCompressor();master.connect(comp);comp.connect(ac.destination);
+  [[55,.05],[55.5,.04],[110.2,.02]].forEach(([f,g0])=>{
+    const o=ac.createOscillator();o.type='sawtooth';o.frequency.value=f;
+    const fl=ac.createBiquadFilter();fl.type='lowpass';fl.frequency.value=300;
+    const g=ac.createGain();g.gain.value=g0;
+    o.connect(fl);fl.connect(g);g.connect(master);o.start();
+  });
+  const nbuf=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);
+  const ch=nbuf.getChannelData(0);const nr=rngFactory(seed^0x51ed);
+  for(let i=0;i<ch.length;i++)ch[i]=nr()*2-1;
+  const hiss=ac.createBufferSource();hiss.buffer=nbuf;hiss.loop=true;
+  const hf=ac.createBiquadFilter();hf.type='highpass';hf.frequency.value=3200;
+  const hg=ac.createGain();hg.gain.value=mode==='rain'?.05:.025;
+  hiss.connect(hf);hf.connect(hg);hg.connect(master);hiss.start();
+  arpT=ac.currentTime+.5;
+}
+function scheduleArp(){
+  if(!ac||ac.state!=='running')return;
+  const scale=[220,261.6,329.6,392,440,523.3];
+  while(arpT<ac.currentTime+.25){
+    const i=arpI++;
+    const o=ac.createOscillator();o.type='square';
+    o.frequency.value=scale[i%scale.length]*(hash(i*7.7)<.3?.5:1);
+    const g=ac.createGain();
+    g.gain.setValueAtTime(.0001,arpT);
+    g.gain.exponentialRampToValueAtTime(.035,arpT+.01);
+    g.gain.exponentialRampToValueAtTime(.0001,arpT+.3);
+    o.connect(g);g.connect(master);o.start(arpT);o.stop(arpT+.35);
+    arpT+=.21/speed;
+  }
+}
+
+/* ---------- cameras ---------- */
+function cameraUpdate(t){
+  const drift=t*4.2;
+  if(camMode==='aerial'){
+    camera.position.set(Math.sin(t*.06)*16,26+Math.sin(t*.1)*4,16-((drift*.7)%DEPTH));
+    camera.lookAt(0,4,camera.position.z-30);
+  }else if(camMode==='orbit'){
+    const a=t*.12;
+    camera.position.set(Math.sin(a)*26,12+Math.sin(t*.2)*3,-40+Math.cos(a)*26);
+    camera.lookAt(0,8,-40);
+  }else if(camMode==='skyline'){
+    camera.position.set(-STREET_W*1.9,9+Math.sin(t*.14)*2,18-((drift*.8)%DEPTH));
+    camera.lookAt(STREET_W,11,camera.position.z-26);
+  }else{ // street
+    const z=18-(drift%DEPTH);
+    camera.position.set(Math.sin(t*.3)*1.6,2.1+Math.sin(t*.7)*.12,z);
+    camera.lookAt(Math.sin(t*.25)*2,3.4,z-22);
+  }
+}
+
+/* ---------- loop + harness ---------- */
+let elapsed=0,lastNow=0;
+function frame(dt){
+  const t=(elapsed+T0)*speed;
+  for(let i=0;i<RAIN;i++){
+    rp[i*3+1]-=dt*(22+(i%5));
+    if(rp[i*3+1]<0)rp[i*3+1]=40;
+  }
+  rainGeo.attributes.position.needsUpdate=true;
+  if(mode==='blackout'){
+    amb.intensity=pal.amb*(hash(Math.floor(t*9))<.85?1:.3);
+  }
+  cameraUpdate(t);
+  if(composer)composer.render();else renderer.render(scene,camera);
+}
+window.__tick=(dt)=>{elapsed+=dt;frame(dt)};
+function loop(now){
+  requestAnimationFrame(loop);
+  now=now||0;const dt=Math.min(.05,(now-lastNow)/1000||.016);lastNow=now;
+  elapsed+=dt;
+  frame(dt);
+  scheduleArp();
+}
+function start(){
+  if(started)return;started=true;
+  try{initAudio();if(ac&&ac.state==='suspended')ac.resume()}catch(e){console.warn('audio disabled',e)}
+  document.getElementById('boot').classList.add('gone');
+  if(PARAMS.get('hud')!=='0'){const h=document.getElementById('hud');h.classList.remove('ghost');setTimeout(()=>h.classList.add('ghost'),4200)}
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h')document.getElementById('hud').classList.toggle('ghost');
+  if(k==='c')camMode=CAMS[(CAMS.indexOf(camMode)+1)%CAMS.length];
+  const i='12345'.indexOf(k);
+  if(i>=0){mode=MODES[i];setText('title',mode.toUpperCase());buildCity()}
+});
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+  buildComposer();
+});
+if(PARAMS.get('hud')==='0'){document.getElementById('hud').style.display='none';document.getElementById('keys').style.display='none'}
+if(PARAMS.get('autostart')==='1')setTimeout(start,120);
+window.__start=start;
+setText('title',mode.toUpperCase());
+if(!FIXED)requestAnimationFrame(loop);
+window.__READY__=true;
+</script>
+</body>
+</html>

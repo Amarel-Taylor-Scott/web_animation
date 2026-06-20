@@ -1,0 +1,124 @@
+{
+ "updated": "2026-06-12",
+ "purpose": "Capability map of world-rendering / physics / environment libraries for this repo's scenes. Status 'vendored' = fetched, content-verified, parse-checked into vendor/.",
+ "tiers": {
+  "script_tag_r128": "Loads after ../vendor/three.r128.min.js via plain <script>. Works on file:// \u2014 usable in every scene TODAY.",
+  "esm_modern": "ES modules; CORS-blocked on file://. Usable only after the recorders grow --serve (localhost http origin). Pairs with vendor/three.module.r160.min.js."
+ },
+ "libraries": [
+  {
+   "name": "three.r128.extras.js",
+   "tier": "script_tag_r128",
+   "status": "vendored",
+   "provides": [
+    "THREE.EffectComposer/RenderPass/ShaderPass/UnrealBloomPass",
+    "THREE.Water (ocean)",
+    "THREE.Sky (atmospheric scattering)",
+    "THREE.Reflector (planar mirror)",
+    "THREE.SimplexNoise"
+   ],
+   "unlocks": "HDR bloom, photoreal sun/sky, mirror floors/water",
+   "first_user": "scenes/neon-metropolis.html"
+  },
+  {
+   "name": "three.r128.water2.js",
+   "tier": "script_tag_r128",
+   "status": "vendored",
+   "provides": [
+    "THREE.Refractor",
+    "THREE.Water (FLOW variant \u2014 overwrites the ocean Water; load one or the other)"
+   ],
+   "unlocks": "rivers/canals/pools with flow direction + refraction",
+   "gotchas": "needs two normal-map textures \u2014 supply procedural CanvasTextures (repo convention: no asset files)"
+  },
+  {
+   "name": "cannon.min.js",
+   "tier": "script_tag_r128",
+   "status": "vendored",
+   "provides": [
+    "CANNON.World rigid-body physics: boxes/spheres/hinges/springs/vehicles"
+   ],
+   "unlocks": "REAL marble runs, plinko, dominoes, Rube Goldberg, stacking/collapse \u2014 replaces hand-rolled fakes",
+   "gotchas": "step with fixed dt (cannon is deterministic given same seed/ops order) \u2014 fits the fixedstep contract perfectly"
+  },
+  {
+   "name": "oimo.min.js",
+   "tier": "script_tag_r128",
+   "status": "vendored",
+   "provides": [
+    "OIMO.World \u2014 lighter/faster rigid bodies"
+   ],
+   "unlocks": "cheap massive-count physics where cannon is too slow on SwiftShader"
+  },
+  {
+   "name": "three.terrain.min.js",
+   "tier": "script_tag_r128",
+   "status": "vendored",
+   "provides": [
+    "THREE.Terrain \u2014 procedural heightmap terrain (Perlin/Diamond-Square/fault, smoothing, edge easing)"
+   ],
+   "unlocks": "mountain ranges, valleys, canyon flyovers, island worlds"
+  },
+  {
+   "name": "three-nebula.js",
+   "tier": "script_tag_r128",
+   "status": "vendored",
+   "provides": [
+    "window.Nebula \u2014 full particle-system engine (emitters, behaviours, zones)"
+   ],
+   "unlocks": "structured VFX: fire, smoke trails, fireworks, magic \u2014 beyond hand-rolled Points"
+  },
+  {
+   "name": "ez-tree.esm.js",
+   "tier": "esm_modern",
+   "status": "vendored, blocked on --serve",
+   "provides": [
+    "procedural parametric trees (trunk/branch/leaf params, presets)"
+   ],
+   "unlocks": "forests, seasons, growth timelapses (pairs with terrain + clouds)"
+  },
+  {
+   "name": "three.module.r160.min.js",
+   "tier": "esm_modern",
+   "status": "vendored, blocked on --serve",
+   "provides": [
+    "modern three core for the ESM tier"
+   ]
+  },
+  {
+   "name": "rapier3d-compat",
+   "tier": "esm_modern",
+   "status": "candidate (not fetched)",
+   "provides": [
+    "WASM physics \u2014 fastest, deterministic"
+   ],
+   "unlocks": "soft bodies/joints at scale once --serve lands"
+  },
+  {
+   "name": "pmndrs postprocessing",
+   "tier": "esm_modern",
+   "status": "candidate (not fetched)",
+   "provides": [
+    "SSAO, DoF, god rays, SMAA, vignette as one composer"
+   ],
+   "unlocks": "film-grade post for the ESM tier"
+  },
+  {
+   "name": "babylon.v8.js",
+   "tier": "script_tag_r128",
+   "status": "vendored",
+   "provides": [
+    "window.BABYLON \u2014 full Babylon.js engine (UMD): PBR materials, GlowLayer, MirrorTexture, DefaultRenderingPipeline (bloom/grain/CA/DoF), thin instances, GPU & CPU particles, node materials"
+   ],
+   "unlocks": "an alternative-engine wing: engine-grade post pipeline + real mirror reflections without leaving file://; standalone \u2014 do NOT mix with THREE in one scene's render loop",
+   "gotchas": "8.2MB script (load time on file:// is fine, but keep it out of scenes that don't use it); WebGL2 path only under SwiftShader (assume NO WebGPU headless); unpinned-latest upstream \u2014 this vendored copy IS the pin"
+  }
+ ],
+ "scene_ideas_unlocked": [
+  "cannon marble-run / plinko with REAL physics + collision-triggered notes (marble-symphony v2)",
+  "terrain + Sky + Water: island flyover at golden hour (THREE.Terrain + extras)",
+  "Water2 canal city night (flow water + neon + bloom)",
+  "nebula fireworks finale show over city (three-nebula + bloom)",
+  "ez-tree ancient forest flythrough (after --serve)"
+ ]
+}

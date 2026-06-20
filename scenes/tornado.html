@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Eye of the Storm</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#e8ecff; --dim:#8a93b8; --gold:#ffc46b; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#11141a}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(18,22,26,.4), rgba(6,8,10,.8) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(38px,7vw,92px);letter-spacing:.3em;text-indent:.3em;
+    background:linear-gradient(180deg,#fff 20%,#9fb4c4 60%,#5a6a78);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(160,190,210,.25));
+  }
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:var(--dim);letter-spacing:.12em}
+  #boot .start{margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:#bcd2e0;animation:pulse 2.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #np{position:absolute;top:26px;left:30px;font-size:11px;letter-spacing:.3em;color:var(--dim);text-transform:uppercase}
+  #np b{display:block;margin-top:7px;font-family:'Cormorant Garamond',serif;font-weight:600;font-style:italic;
+    font-size:21px;letter-spacing:.06em;color:var(--ink);text-transform:none}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5a6184;white-space:nowrap}
+  #keys span{color:var(--dim)}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center, transparent 48%, rgba(0,0,4,.72) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+
+<div id="hud" class="ghost">
+  <div id="np">Current shot<b id="npName">Storm chase</b></div>
+  <div id="keys"><span>C</span>&nbsp;camera&nbsp;&nbsp;·&nbsp;&nbsp;<span>L</span>&nbsp;lightning&nbsp;&nbsp;·&nbsp;&nbsp;<span>H</span>&nbsp;hide</div>
+</div>
+
+<div id="boot">
+  <h1>EYE&nbsp;OF&nbsp;THE&nbsp;STORM</h1>
+  <div class="sub">what it looks like inside the funnel of a tornado — then we ride it to the top</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+if(typeof THREE==='undefined'){
+  document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+}
+</script>
+<script>
+/* HARNESS CONTRACT — ?autostart=1 ?seed=N ?hud=0 ?brand=TEXT ?cam=auto|chase|core|wall */
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';   // offline frame-by-frame rendering via window.__tick(dt)
+(function(){
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;'+
+    "font-family:'Cormorant Garamond',serif;font-weight:600;"+
+    'font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;'+
+    'color:rgba(200,220,235,.5);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(160,190,210,.3)';
+  document.body.appendChild(b);
+})();
+</script>
+<script>
+function showFatal(title, msgHtml){
+  window.__FATAL__=title;
+  const boot=document.getElementById('boot'); if(boot) boot.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;'+
+    'align-items:center;justify-content:center;gap:18px;text-align:center;padding:32px;'+
+    'background:#11141a;color:#e8ecff;font-family:Inter,sans-serif';
+  d.innerHTML='<div style="font-family:\'Cormorant Garamond\',serif;font-weight:600;'+
+    'font-size:30px;letter-spacing:.22em;color:#bcd2e0">EYE OF THE STORM</div>'+
+    '<div style="font-size:13px;letter-spacing:.22em;color:#8a93b8">'+title+'</div>'+
+    '<div style="max-width:540px;line-height:1.9;font-size:13px;color:#aab2d4">'+msgHtml+'</div>';
+  document.body.appendChild(d);
+}
+function webglOK(){
+  try{ const c=document.createElement('canvas');
+    return !!(window.WebGLRenderingContext &&
+      (c.getContext('webgl2')||c.getContext('webgl')||c.getContext('experimental-webgl')));
+  }catch(e){ return false; }
+}
+if(typeof THREE==='undefined'){
+  showFatal('THE 3D ENGINE DID NOT LOAD',
+    'Keep this file inside its folder so <b style="color:#e8ecff">../vendor/three.r128.min.js</b> resolves, '+
+    'or restore the connection for the CDN fallback.');
+}else if(!webglOK()){
+  showFatal('THIS WINDOW HAS NO GPU ACCESS (WEBGL)',
+    'Open the file directly in desktop Chrome with hardware acceleration enabled (chrome://gpu).');
+}else{
+  main();
+}
+
+function main(){
+
+const H=62;                 // funnel height
+const VMAX=42;              // tangential speed scale (rankine-ish vortex)
+function funnelRadius(h){ return 4.2 + Math.pow(h/H,1.55)*26; }
+
+/* ============================================================
+   AUDIO — the roar: layered wind, a 28Hz pressure rumble,
+   and thunder that arrives late, like it should
+   ============================================================ */
+let ac=null, master=null, started=false, howlBP=null, roarGain=null;
+function noiseBuffer(brown){
+  const len=ac.sampleRate*2.5, buf=ac.createBuffer(1,len,ac.sampleRate);
+  const d=buf.getChannelData(0); let lastV=0;
+  for(let i=0;i<len;i++){
+    const w=Math.random()*2-1;
+    if(brown){ lastV=(lastV+0.02*w)/1.02; d[i]=lastV*3.5; } else d[i]=w;
+  }
+  return buf;
+}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-14; comp.ratio.value=4; comp.attack.value=0.008; comp.release.value=0.3;
+  comp.connect(ac.destination);
+  master=ac.createGain(); master.gain.value=0.92; master.connect(comp);
+  const t=ac.currentTime;
+
+  // the roar — heavy brown noise floor
+  const roar=ac.createBufferSource(); roar.buffer=noiseBuffer(true); roar.loop=true;
+  const roarLP=ac.createBiquadFilter(); roarLP.type='lowpass'; roarLP.frequency.value=240;
+  roarGain=ac.createGain(); roarGain.gain.value=0.62;
+  roar.connect(roarLP); roarLP.connect(roarGain); roarGain.connect(master); roar.start(t);
+
+  // the howl — white noise through a wandering bandpass
+  const howl=ac.createBufferSource(); howl.buffer=noiseBuffer(false); howl.loop=true;
+  howlBP=ac.createBiquadFilter(); howlBP.type='bandpass'; howlBP.frequency.value=520; howlBP.Q.value=2.2;
+  const howlG=ac.createGain(); howlG.gain.value=0.16;
+  howl.connect(howlBP); howlBP.connect(howlG); howlG.connect(master); howl.start(t);
+
+  // pressure rumble
+  const sub=ac.createOscillator(); sub.type='sine'; sub.frequency.value=28;
+  const subG=ac.createGain(); subG.gain.value=0.075;
+  const lfo=ac.createOscillator(); lfo.frequency.value=0.11;
+  const lfoG=ac.createGain(); lfoG.gain.value=0.05;
+  lfo.connect(lfoG); lfoG.connect(subG.gain);
+  sub.connect(subG); subG.connect(master); sub.start(t); lfo.start(t);
+}
+function thunder(delay){
+  if(!ac) return;
+  const t=ac.currentTime+delay, dur=3.4;
+  const src=ac.createBufferSource(); src.buffer=noiseBuffer(true);
+  const lp=ac.createBiquadFilter(); lp.type='lowpass';
+  lp.frequency.setValueAtTime(900,t);
+  lp.frequency.exponentialRampToValueAtTime(90,t+dur);
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.5,t+0.12);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  const pan=ac.createStereoPanner(); pan.pan.value=(Math.random()*2-1)*0.6;
+  src.connect(lp); lp.connect(g); g.connect(pan); pan.connect(master);
+  src.start(t); src.stop(t+dur+0.1);
+}
+
+/* ============================================================
+   SCENE
+   ============================================================ */
+const scene=new THREE.Scene();
+scene.fog=new THREE.FogExp2(0x171c20, 0.0052);
+const camera=new THREE.PerspectiveCamera(58, innerWidth/innerHeight, 0.1, 1500);
+camera.position.set(0,4,64);
+
+const renderer=(function(){
+  const attempts=[
+    {antialias:true,  powerPreference:'high-performance'},
+    {antialias:false, powerPreference:'high-performance', failIfMajorPerformanceCaveat:false},
+    {antialias:false, failIfMajorPerformanceCaveat:false}
+  ];
+  for(const o of attempts){ try{ return new THREE.WebGLRenderer(Object.assign({preserveDrawingBuffer:FIXED},o)); }catch(e){} }
+  return null;
+})();
+if(!renderer){
+  showFatal('WEBGL CONTEXT COULD NOT BE CREATED',
+    'Enable hardware acceleration (chrome://gpu), or record through the project harness '+
+    'which enables a software GPU.');
+  return;
+}
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(0x171c20);
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.06;
+renderer.outputEncoding=THREE.sRGBEncoding;
+document.body.appendChild(renderer.domElement);
+
+const hemi=new THREE.HemisphereLight(0x4a5a52, 0x14110d, 0.85); scene.add(hemi);
+const stormLight=new THREE.DirectionalLight(0x9fb2a8, 0.5);
+stormLight.position.set(-40,80,20); scene.add(stormLight);
+const flashLight=new THREE.PointLight(0xcfe2ff, 0, 600);
+flashLight.position.set(0,70,0); scene.add(flashLight);
+
+function softTex(inner,mid){
+  const c=document.createElement('canvas'); c.width=c.height=64;
+  const g=c.getContext('2d');
+  const grd=g.createRadialGradient(32,32,0,32,32,32);
+  grd.addColorStop(0,inner); grd.addColorStop(0.45,mid); grd.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=grd; g.fillRect(0,0,64,64);
+  return new THREE.CanvasTexture(c);
+}
+const moteTex=softTex('rgba(255,255,255,0.62)','rgba(255,255,255,0.2)');
+
+/* ---------- sky dome + ground ---------- */
+{
+  const sky=new THREE.Mesh(new THREE.SphereGeometry(900,32,20),
+    new THREE.ShaderMaterial({side:THREE.BackSide,fog:false,
+      vertexShader:'varying vec3 vD; void main(){vD=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+      fragmentShader:`varying vec3 vD;
+        void main(){
+          float y=clamp(vD.y,0.0,1.0);
+          vec3 hor=vec3(0.23,0.27,0.24);   // sick green-gray storm light
+          vec3 zen=vec3(0.075,0.085,0.105);
+          vec3 col=mix(hor,zen,pow(y,0.62));
+          gl_FragColor=vec4(col,1.0);
+        }`}));
+  scene.add(sky);
+  const gtex=(()=>{ const c=document.createElement('canvas'); c.width=c.height=256;
+    const g=c.getContext('2d');
+    g.fillStyle='#23211a'; g.fillRect(0,0,256,256);
+    for(let i=0;i<2400;i++){ g.fillStyle=Math.random()<0.5?'#2c2a20':'#1b1a14';
+      g.globalAlpha=0.2+Math.random()*0.4;
+      g.fillRect(Math.random()*256,Math.random()*256,2+Math.random()*5,1+Math.random()*3); }
+    const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(14,14); return t; })();
+  const ground=new THREE.Mesh(new THREE.CircleGeometry(700,48),
+    new THREE.MeshStandardMaterial({map:gtex,color:0x8a8474,roughness:1,metalness:0}));
+  ground.rotation.x=-Math.PI/2; scene.add(ground);
+}
+
+/* ---------- particle systems ---------- */
+function makeCloud(n, size, color, opacity, blending){
+  const pos=new Float32Array(n*3);
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  const pts=new THREE.Points(g,new THREE.PointsMaterial({color,size,sizeAttenuation:true,map:moteTex,
+    transparent:true,opacity,blending:blending||THREE.NormalBlending,depthWrite:false}));
+  pts.frustumCulled=false;
+  scene.add(pts);
+  return {pts,pos,n};
+}
+/* funnel state arrays: [ang, rFac, h, upSpd] per particle */
+function initVortex(sys, rFacMin, rFacMax, hMax){
+  sys.st=new Float32Array(sys.n*4);
+  for(let i=0;i<sys.n;i++){
+    sys.st[i*4]  =Math.random()*Math.PI*2;
+    sys.st[i*4+1]=rFacMin+Math.random()*(rFacMax-rFacMin);
+    sys.st[i*4+2]=Math.random()*hMax;
+    sys.st[i*4+3]=3.5+Math.random()*4;
+  }
+}
+const dust  =makeCloud(13000,0.95,0xa08f74,0.26); initVortex(dust,0.85,1.55,H);   // outer dust sleeve
+const core  =makeCloud(4200, 1.15,0x3f4650,0.3);  initVortex(core,0.34,0.6,H);    // dark condensation core
+const debris=makeCloud(800,  1.5, 0x6b5b42,0.7);  initVortex(debris,1.0,2.6,7);   // ground debris ring
+const sheet =makeCloud(2600, 1.1, 0x8d8068,0.2);  initVortex(sheet,2.0,9.0,2.2);  // ground dust sheet
+
+/* wall cloud — slow heavy lid the funnel hangs from */
+const lid=[];
+{
+  const t=softTex('rgba(34,38,40,0.95)','rgba(30,34,36,0.55)');
+  for(let i=0;i<46;i++){
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:t,transparent:true,
+      opacity:0.8,depthWrite:false,fog:false}));
+    const r=34+Math.random()*108, a=Math.random()*Math.PI*2; // annulus — the mouth stays open
+    sp.position.set(Math.cos(a)*r, H+4+Math.random()*14, Math.sin(a)*r);
+    sp.scale.setScalar(60+Math.random()*90);
+    sp.userData={a,r,sp:0.05+Math.random()*0.05};
+    lid.push(sp); scene.add(sp);
+  }
+  // the light at the top of the tube — what you climb toward
+  const eye=new THREE.Sprite(new THREE.SpriteMaterial({
+    map:softTex('rgba(225,238,255,0.95)','rgba(170,195,225,0.4)'),
+    transparent:true,opacity:0.75,depthWrite:false,fog:false,blending:THREE.AdditiveBlending}));
+  eye.position.set(0,H+24,0); eye.scale.setScalar(64); scene.add(eye);
+}
+
+/* lightning bolt pool */
+const bolts=[];
+{
+  for(let i=0;i<2;i++){
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(12*3),3));
+    const l=new THREE.Line(g,new THREE.LineBasicMaterial({color:0xeaf4ff,transparent:true,opacity:0,fog:false}));
+    l.frustumCulled=false; scene.add(l); bolts.push({line:l,ttl:0});
+  }
+}
+let flashT=4.5;
+function strike(){
+  const b=bolts.find(x=>x.ttl<=0); if(!b) return;
+  const a=Math.random()*Math.PI*2, r=45+Math.random()*70;
+  let x=Math.cos(a)*r, z=Math.sin(a)*r;
+  const p=b.line.geometry.attributes.position.array;
+  let y=H+12;
+  for(let k=0;k<12;k++){
+    p[k*3]=x; p[k*3+1]=Math.max(0,y); p[k*3+2]=z;
+    x+=(Math.random()-0.5)*7; z+=(Math.random()-0.5)*7; y-=(H+12)/11;
+  }
+  b.line.geometry.attributes.position.needsUpdate=true;
+  b.ttl=0.14+Math.random()*0.1;
+  flashLight.intensity=2.6;
+  flashLight.position.set(p[0],H,p[2]);
+  const dist=Math.sqrt(p[0]*p[0]+p[2]*p[2]);
+  if(started) thunder(0.4+dist/340*2.2);
+}
+
+/* ---------- vortex centerline ---------- */
+const _ctr=new THREE.Vector3();
+function centerAt(h, t, out){
+  const swayX=Math.sin(t*0.21)*7 + Math.sin(t*0.34+1.7)*3.5;
+  const swayZ=Math.cos(t*0.17)*7 + Math.sin(t*0.27+0.6)*3.5;
+  const f=Math.pow(h/H,1.3); // base wanders most, lid is pinned
+  out.set(swayX*(1-f*0.55), h, swayZ*(1-f*0.55));
+  return out;
+}
+
+function stepVortex(sys, dt, t, hMax, upMul){
+  const st=sys.st, pos=sys.pos;
+  for(let i=0;i<sys.n;i++){
+    let ang=st[i*4], rf=st[i*4+1], h=st[i*4+2];
+    const R=funnelRadius(h)*rf;
+    const w=VMAX/(R+2.5);            // rankine vortex: faster where tighter
+    ang+=w*dt;
+    h+=st[i*4+3]*upMul*dt;
+    if(h>hMax){ h=Math.random()*0.5; st[i*4+1]=0.78+Math.random()*0.5*(rf>1.4?3:1); }
+    st[i*4]=ang; st[i*4+2]=h;
+    centerAt(h,t,_ctr);
+    const breathe=1+Math.sin(t*0.8+h*0.3)*0.05;
+    pos[i*3]  =_ctr.x+Math.cos(ang)*R*breathe;
+    pos[i*3+1]=h;
+    pos[i*3+2]=_ctr.z+Math.sin(ang)*R*breathe;
+  }
+  sys.pts.geometry.attributes.position.needsUpdate=true;
+}
+
+/* ============================================================
+   CAMERA — chase it · climb the inside · ride the wall
+   ============================================================ */
+const director={
+  mode:(PARAMS.get('cam')||'auto').toUpperCase(), // AUTO | CHASE | CORE | WALL
+  shot:'chase', t:0, dur:11, idx:0, shake:0.22,
+  pos:new THREE.Vector3(0,4,64), look:new THREE.Vector3(0,14,0)
+};
+if(!['AUTO','CHASE','CORE','WALL'].includes(director.mode)) director.mode='AUTO';
+const SHOTS=[['chase',11],['core',16],['wall',9],['chase',9],['core',13]];
+const SHOT_LABEL={chase:'Storm chase', core:'INSIDE THE FUNNEL', wall:'Riding the wall'};
+const npName=document.getElementById('npName');
+const _dp=new THREE.Vector3(), _dl=new THREE.Vector3();
+function updateDirector(dt, elapsed){
+  const d=director;
+  if(d.mode==='AUTO'){
+    d.t+=dt;
+    if(d.t>d.dur){
+      d.idx=(d.idx+1)%SHOTS.length; d.t=0;
+      d.shot=SHOTS[d.idx][0]; d.dur=SHOTS[d.idx][1];
+      npName.textContent=SHOT_LABEL[d.shot];
+    }
+  }else{ d.shot=d.mode.toLowerCase(); d.t+=dt; if(d.t>d.dur)d.t=0; }
+  let lam=1.3, shakeAmt=0.2;
+  if(d.shot==='chase'){
+    const a=elapsed*0.05;
+    _dp.set(Math.sin(a)*62, 3.6+Math.sin(elapsed*0.4)*0.5, Math.cos(a)*62);
+    centerAt(8,elapsed,_dl); _dl.y=16;
+    shakeAmt=0.16;
+  }else if(d.shot==='core'){
+    const f=Math.min(1,d.t/d.dur);
+    const h=4+f*36;                      // ride up the spout
+    const off=funnelRadius(h)*0.14;      // near the eye — the wall spins around you
+    centerAt(h,elapsed,_dp);
+    _dp.x+=Math.cos(elapsed*0.55)*off; _dp.z+=Math.sin(elapsed*0.55)*off;
+    centerAt(Math.min(H,h+20),elapsed,_dl); // look up at the bright mouth of the tube
+    _dl.x+=Math.cos(elapsed*0.55)*off*0.5; _dl.z+=Math.sin(elapsed*0.55)*off*0.5;
+    shakeAmt=0.3+f*0.25; lam=2.6;
+  }else{ // wall — orbit with the rotation, just inside the sleeve
+    const h=13, R=funnelRadius(h)*0.55, wa=elapsed*1.05;
+    centerAt(h,elapsed,_dp);
+    _dp.x+=Math.cos(wa)*R; _dp.z+=Math.sin(wa)*R;
+    centerAt(h+2,elapsed,_dl);
+    _dl.x+=Math.cos(wa+1.25)*R*1.1; _dl.z+=Math.sin(wa+1.25)*R*1.1; // look along the spin
+    shakeAmt=0.55; lam=3.2;
+  }
+  const kp=1-Math.exp(-lam*dt), kl=1-Math.exp(-lam*1.5*dt);
+  d.pos.lerp(_dp,kp); d.look.lerp(_dl,kl);
+  camera.position.copy(d.pos);
+  d.shake+=(shakeAmt-d.shake)*(1-Math.exp(-2*dt));
+  camera.position.x+=(Math.random()-0.5)*d.shake;
+  camera.position.y+=(Math.random()-0.5)*d.shake*0.7;
+  camera.position.z+=(Math.random()-0.5)*d.shake;
+  camera.lookAt(d.look);
+}
+
+/* ============================================================
+   UI
+   ============================================================ */
+const hud=document.getElementById('hud');
+let cursorTimer=null;
+addEventListener('mousemove',()=>{
+  document.body.classList.remove('nocursor');
+  clearTimeout(cursorTimer);
+  cursorTimer=setTimeout(()=>{ if(started) document.body.classList.add('nocursor'); },2400);
+});
+function start(){
+  if(started) return;
+  started=true;
+  try{ initAudio(); if(ac.state==='suspended') ac.resume(); }catch(e){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h') hud.classList.toggle('ghost');
+  else if(k==='l') strike();
+  else if(k==='c'){
+    const order=['AUTO','CHASE','CORE','WALL'];
+    director.mode=order[(order.indexOf(director.mode)+1)%order.length];
+    if(director.mode!=='AUTO'){ director.shot=director.mode.toLowerCase(); director.t=0; director.dur=14;
+      npName.textContent=SHOT_LABEL[director.shot]; }
+  }
+});
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+/* ---------- harness hooks ---------- */
+window.__start=start;
+if(PARAMS.get('hud')==='0') hud.style.display='none';
+if(PARAMS.get('autostart')==='1') setTimeout(start,150);
+
+/* ============================================================
+   MAIN LOOP
+   ============================================================ */
+let last=performance.now(), elapsed=0;
+/* pre-roll so the funnel is fully formed in frame one */
+for(let i=0;i<240;i++){
+  stepVortex(dust,1/30,i/30,H,1); stepVortex(core,1/30,i/30,H,1.25);
+  stepVortex(debris,1/30,i/30,7,0.55); stepVortex(sheet,1/30,i/30,2.2,0.35);
+}
+function frame(dt){
+
+  stepVortex(dust,  dt, elapsed, H,   1);
+  stepVortex(core,  dt, elapsed, H,   1.25);
+  stepVortex(debris,dt, elapsed, 7,   0.55);
+  stepVortex(sheet, dt, elapsed, 2.2, 0.35);
+
+  for(const sp of lid){
+    sp.userData.a+=dt*sp.userData.sp;
+    sp.position.x=Math.cos(sp.userData.a)*sp.userData.r;
+    sp.position.z=Math.sin(sp.userData.a)*sp.userData.r;
+  }
+
+  flashT-=dt;
+  if(flashT<=0){ strike(); flashT=4+Math.random()*6; }
+  for(const b of bolts){
+    if(b.ttl>0){ b.ttl-=dt; b.line.material.opacity=Math.max(0,Math.min(1,b.ttl*9)); }
+    else b.line.material.opacity=0;
+  }
+  flashLight.intensity*=Math.exp(-dt*7);
+
+  if(howlBP) howlBP.frequency.value=480+Math.sin(elapsed*0.7)*220+Math.sin(elapsed*0.23)*120;
+  if(roarGain){
+    const d2=camera.position.distanceTo(centerAt(camera.position.y,elapsed,_ctr));
+    roarGain.gain.value=0.4+Math.max(0,1-d2/70)*0.5; // louder the closer you fly
+  }
+
+  updateDirector(dt, elapsed);
+  renderer.render(scene,camera);
+}
+window.__tick=(dt)=>{elapsed+=dt;frame(dt)};
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000; last=now;
+  if(dt>0.05) dt=0.05;
+  elapsed+=dt;
+  frame(dt);
+}
+if(!FIXED)animate();
+window.__READY__=true;
+} /* end main() */
+</script>
+</body>
+</html>

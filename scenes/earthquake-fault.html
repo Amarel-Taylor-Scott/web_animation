@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Earthquake Fault Cutaway</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#08070b}
+  body{font-family:'Inter',sans-serif;color:#f4ece4}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 42%,rgba(70,48,30,.42),rgba(4,3,5,.84) 76%);transition:opacity 1.2s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:600;font-size:clamp(32px,6.2vw,86px);letter-spacing:.27em;text-indent:.27em;background:linear-gradient(180deg,#fff 16%,#ffca78 56%,#8b4e2f);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 28px rgba(255,190,100,.24))}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:#b69a86;letter-spacing:.11em}
+  #boot .start{margin-top:24px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:#ffca78;animation:pulse 2.3s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#806a5f;white-space:nowrap}
+  #keys span{color:#d0aa80}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,0,.72) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost"><div id="keys"><span>1 2 3</span>&nbsp;cutaway / city / waves&nbsp;&nbsp;|&nbsp;&nbsp;<span>S</span>&nbsp;slip&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span>&nbsp;hide</div></div>
+<div id="boot">
+  <h1>FAULT&nbsp;SLIP</h1>
+  <div class="sub">tectonic stress stores quietly, then releases as waves through the crust</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+<script>
+/* Params: ?view=cutaway|city|waves ?mag=7.2 ?stress=1 ?labels=1 */
+const PARAMS=new URLSearchParams(location.search);
+(function(){const s=PARAMS.get('seed');if(s===null)return;let a=((parseInt(s,10)||1)>>>0);Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};})();
+(function(){const brand=PARAMS.get('brand');if(!brand)return;const b=document.createElement('div');b.textContent=brand;b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;font-family:Cormorant Garamond,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;color:rgba(255,202,120,.5);pointer-events:none;white-space:nowrap;text-shadow:0 0 24px rgba(255,190,100,.3)';document.body.appendChild(b);})();
+function showFatal(title,msg){window.__FATAL__=title;document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#08070b;color:#f4ece4;font-family:Inter,sans-serif">'+title+'<br>'+msg+'</div>';}
+const cv=document.createElement('canvas');document.body.appendChild(cv);const g=cv.getContext('2d');if(!g)showFatal('NO 2D CANVAS','This browser refused a 2D context.');
+let W=0,H=0,DPR=1,view=PARAMS.get('view')||'cutaway';if(!['cutaway','city','waves'].includes(view))view='cutaway';
+const mag=Math.max(4.5,Math.min(9.5,parseFloat(PARAMS.get('mag')||'7.4'))), stress=Math.max(.5,Math.min(2.4,parseFloat(PARAMS.get('stress')||'1.2'))), labels=PARAMS.get('labels')!=='0';
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';g.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener('resize',resize);resize();
+const waves=[],dust=[],buildings=[];for(let i=0;i<18;i++)buildings.push({x:.08+i*.05,w:.026+Math.random()*.022,h:.08+Math.random()*.18,phase:Math.random()*7});
+let stressPhase=1.25,slipT=-10,shake=0,elapsed=0,initialSlip=true;
+function slip(){slipT=elapsed;shake=1.15;waves.push({t:elapsed,x:.5,y:.64,kind:'p'});waves.push({t:elapsed+.28,x:.5,y:.64,kind:'s'});for(let i=0;i<120;i++)dust.push({x:W*(.48+Math.random()*.08),y:H*(.28+Math.random()*.55),vx:(Math.random()-.5)*120,vy:-20-Math.random()*140,life:1});quakeHit();}
+let ac=null,master=null,started=false,rumbleGain=null;
+function noiseBuffer(brown){const len=ac.sampleRate*2.5,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);let last=0;for(let i=0;i<len;i++){const w=Math.random()*2-1;if(brown){last=(last+.02*w)/1.02;d[i]=last*3.5;}else d[i]=w;}return buf;}
+function initAudio(){ac=new (window.AudioContext||window.webkitAudioContext)();const comp=ac.createDynamicsCompressor();comp.threshold.value=-16;comp.ratio.value=4;comp.connect(ac.destination);master=ac.createGain();master.gain.value=.9;master.connect(comp);const t=ac.currentTime;const src=ac.createBufferSource();src.buffer=noiseBuffer(true);src.loop=true;const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=120;rumbleGain=ac.createGain();rumbleGain.gain.value=.08;src.connect(lp);lp.connect(rumbleGain);rumbleGain.connect(master);src.start(t);}
+function quakeHit(){if(!ac||!started)return;const t=ac.currentTime;const o=ac.createOscillator();o.type='sine';o.frequency.setValueAtTime(55,t);o.frequency.exponentialRampToValueAtTime(18,t+2.6);const gain=ac.createGain();gain.gain.setValueAtTime(.001,t);gain.gain.exponentialRampToValueAtTime(.75,t+.04);gain.gain.exponentialRampToValueAtTime(.001,t+3.3);o.connect(gain);gain.connect(master);o.start(t);o.stop(t+3.4);}
+function step(dt){elapsed+=dt;stressPhase+=dt*.18*stress;if(started&&initialSlip&&elapsed>.45){initialSlip=false;slip();}else if(elapsed-slipT>10+Math.random()*5&&stressPhase>1.1)slip();shake=Math.max(0,shake-dt*.22);for(let i=dust.length-1;i>=0;i--){const p=dust[i];p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=80*dt;p.life-=dt*.38;if(p.life<=0)dust.splice(i,1);}if(rumbleGain)rumbleGain.gain.value=.07+.18*shake+.05*Math.sin(elapsed*.7);}
+function drawFault(offset){
+  const faultX=W*.52+offset*40;
+  g.fillStyle='#2a170f';g.fillRect(0,H*.36,faultX,H*.64);
+  g.fillStyle='#342012';g.fillRect(faultX,H*.28,W-faultX,H*.72);
+  g.strokeStyle='rgba(255,202,120,.55)';g.lineWidth=4;g.beginPath();for(let y=H*.28;y<H;y+=22){const x=faultX+Math.sin(y*.035+elapsed)*10;if(y===H*.28)g.moveTo(x,y);else g.lineTo(x,y);}g.stroke();
+  for(let y=H*.42;y<H;y+=55){g.strokeStyle='rgba(220,180,120,.14)';g.beginPath();g.moveTo(0,y+Math.sin(elapsed+y)*4);g.lineTo(W,y-offset*26+Math.sin(elapsed+y*.02)*4);g.stroke();}
+}
+function draw(){
+  const qx=(Math.random()-.5)*shake*mag*1.4,qy=(Math.random()-.5)*shake*mag*.8;
+  g.save();g.translate(qx,qy);
+  const bg=g.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#100d11');bg.addColorStop(.34,'#18110d');bg.addColorStop(1,'#070506');g.fillStyle=bg;g.fillRect(-20,-20,W+40,H+40);
+  const off=Math.max(0,1-(elapsed-slipT))*0+Math.min(1,Math.max(0,elapsed-slipT))*0.16*mag*Math.exp(-Math.max(0,elapsed-slipT)*.35);
+  drawFault(off);
+  g.fillStyle='#111318';g.fillRect(-20,H*.28,W+40,H*.08);
+  for(const b of buildings){const x=b.x*W,y=H*.28,h=b.h*H,w=b.w*W;const sway=Math.sin(elapsed*18+b.phase)*shake*mag*.9*(view==='city'?1.7:1);g.fillStyle='rgba(110,125,135,.88)';g.fillRect(x+sway,y-h,w,h);g.fillStyle='rgba(255,216,120,.18)';for(let yy=y-h+8;yy<y-8;yy+=16)g.fillRect(x+sway+4,yy,w-8,5);}
+  for(const wv of waves){const age=elapsed-wv.t;if(age<0||age>5)continue;const r=age*(wv.kind==='p'?260:145)*(mag/7),a=(1-age/5)*(.45+(wv.kind==='s'?.25:0));g.strokeStyle=(wv.kind==='p'?'rgba(130,210,255,':'rgba(255,202,120,')+a+')';g.lineWidth=wv.kind==='p'?2:3;g.beginPath();g.arc(wv.x*W,wv.y*H,r,0,7);g.stroke();}
+  for(const p of dust){g.fillStyle='rgba(210,175,130,'+(p.life*.25)+')';g.beginPath();g.arc(p.x,p.y,2+p.life*6,0,7);g.fill();}
+  g.restore();
+  if(labels){g.fillStyle='rgba(244,236,228,.9)';g.font='600 '+Math.max(15,W*.018)+'px Inter,sans-serif';g.fillText(view==='waves'?'P-WAVES ARRIVE FIRST, S-WAVES SHAKE HARDER':'EARTHQUAKE FAULT CUTAWAY',32,48);g.fillStyle='rgba(214,170,128,.82)';g.font='500 '+Math.max(12,W*.012)+'px Inter,sans-serif';g.fillText('stress builds -> fault slips -> energy travels as waves',32,76);g.fillText('magnitude '+mag.toFixed(1)+' | stress '+stress.toFixed(1)+'x | shake '+shake.toFixed(2),32,H-34);}
+}
+let last=performance.now();function loop(now){requestAnimationFrame(loop);let dt=(now-last)/1000;last=now;if(dt>.05)dt=.05;step(dt);draw();}
+function start(){if(started)return;started=true;try{initAudio();if(ac&&ac.state==='suspended')ac.resume();}catch(e){}document.getElementById('boot').classList.add('gone');const hud=document.getElementById('hud');hud.classList.remove('ghost');setTimeout(()=>hud.classList.add('ghost'),4200);}
+addEventListener('pointerdown',start);addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='h')document.getElementById('hud').classList.toggle('ghost');if(k==='s')slip();if(k==='1')view='cutaway';if(k==='2')view='city';if(k==='3')view='waves';});
+window.__start=start;if(PARAMS.get('hud')==='0')document.getElementById('hud').style.display='none';if(PARAMS.get('autostart')==='1')setTimeout(start,150);requestAnimationFrame(loop);window.__READY__=true;
+</script>
+</body>
+</html>

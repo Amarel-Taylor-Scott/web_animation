@@ -1,0 +1,642 @@
+[
+  {
+    "name": "advrender1-001-rt-chrome-orbit",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=chrome&cam=orbit&seed=61041&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-002-rt-chrome-low",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=chrome&cam=low&seed=61082&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-003-rt-chrome-macro",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=chrome&cam=macro&seed=61123&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-004-rt-chrome-top",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=chrome&cam=top&seed=61164&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-005-rt-glass-orbit",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=glass&cam=orbit&seed=61205&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-006-rt-glass-low",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=glass&cam=low&seed=61246&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-007-rt-glass-macro",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=glass&cam=macro&seed=61287&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-008-rt-glass-top",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=glass&cam=top&seed=61328&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-009-rt-gold-orbit",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=gold&cam=orbit&seed=61369&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-010-rt-gold-low",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=gold&cam=low&seed=61410&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-011-rt-gold-macro",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=gold&cam=macro&seed=61451&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-012-rt-gold-top",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=gold&cam=top&seed=61492&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-013-rt-neon-orbit",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=neon&cam=orbit&seed=61533&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-014-rt-neon-low",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=neon&cam=low&seed=61574&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-015-rt-neon-macro",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=neon&cam=macro&seed=61615&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-016-rt-neon-top",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=neon&cam=top&seed=61656&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-017-rt-mix-orbit",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=mix&cam=orbit&seed=61697&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-018-rt-mix-low",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=mix&cam=low&seed=61738&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-019-rt-mix-macro",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=mix&cam=macro&seed=61779&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-020-rt-mix-top",
+    "scene": "scenes/raytrace-spheres.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=mix&cam=top&seed=61820&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-021-lm-mercury-orbit",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=mercury&cam=orbit&seed=61861&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-022-lm-mercury-macro",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=mercury&cam=macro&seed=61902&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-023-lm-mercury-top",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=mercury&cam=top&seed=61943&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-024-lm-mercury-front",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=mercury&cam=front&seed=61984&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-025-lm-gold-orbit",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=gold&cam=orbit&seed=62025&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-026-lm-gold-macro",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=gold&cam=macro&seed=62066&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-027-lm-gold-top",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=gold&cam=top&seed=62107&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-028-lm-gold-front",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=gold&cam=front&seed=62148&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-029-lm-copper-orbit",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=copper&cam=orbit&seed=62189&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-030-lm-copper-macro",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=copper&cam=macro&seed=62230&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-031-lm-copper-top",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=copper&cam=top&seed=62271&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-032-lm-copper-front",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=copper&cam=front&seed=62312&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-033-lm-obsidian-orbit",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=obsidian&cam=orbit&seed=62353&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-034-lm-obsidian-macro",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=obsidian&cam=macro&seed=62394&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-035-lm-obsidian-top",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=obsidian&cam=top&seed=62435&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-036-lm-obsidian-front",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=obsidian&cam=front&seed=62476&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-037-lm-pearl-orbit",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=pearl&cam=orbit&seed=62517&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-038-lm-pearl-macro",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=pearl&cam=macro&seed=62558&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-039-lm-pearl-top",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=pearl&cam=top&seed=62599&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-040-lm-pearl-front",
+    "scene": "scenes/liquid-metal.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=pearl&cam=front&seed=62640&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-041-bh-disk-orbit",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=disk&cam=orbit&seed=62681&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-042-bh-disk-locked",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=disk&cam=locked&seed=62722&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-043-bh-disk-tilt",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=disk&cam=tilt&seed=62763&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-044-bh-disk-drift",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=disk&cam=drift&seed=62804&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-045-bh-edge-orbit",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=edge&cam=orbit&seed=62845&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-046-bh-edge-locked",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=edge&cam=locked&seed=62886&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-047-bh-edge-tilt",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=edge&cam=tilt&seed=62927&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-048-bh-edge-drift",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=edge&cam=drift&seed=62968&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-049-bh-top-orbit",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=top&cam=orbit&seed=63009&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-050-bh-top-locked",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=top&cam=locked&seed=63050&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-051-bh-top-tilt",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=top&cam=tilt&seed=63091&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-052-bh-top-drift",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=top&cam=drift&seed=63132&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-053-bh-plunge-orbit",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=plunge&cam=orbit&seed=63173&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-054-bh-plunge-locked",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=plunge&cam=locked&seed=63214&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-055-bh-plunge-tilt",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=plunge&cam=tilt&seed=63255&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-056-bh-plunge-drift",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=plunge&cam=drift&seed=63296&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-057-bh-lens-orbit",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=lens&cam=orbit&seed=63337&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-058-bh-lens-locked",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=lens&cam=locked&seed=63378&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-059-bh-lens-tilt",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=lens&cam=tilt&seed=63419&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-060-bh-lens-drift",
+    "scene": "scenes/black-hole-lensing.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=lens&cam=drift&seed=63460&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-061-cl-sunset-forward",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=sunset&cam=forward&seed=63501&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-062-cl-sunset-low",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=sunset&cam=low&seed=63542&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-063-cl-sunset-high",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=sunset&cam=high&seed=63583&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-064-cl-sunset-bank",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=sunset&cam=bank&seed=63624&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-065-cl-dawn-forward",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=dawn&cam=forward&seed=63665&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-066-cl-dawn-low",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=dawn&cam=low&seed=63706&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-067-cl-dawn-high",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=dawn&cam=high&seed=63747&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-068-cl-dawn-bank",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=dawn&cam=bank&seed=63788&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-069-cl-storm-forward",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=storm&cam=forward&seed=63829&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-070-cl-storm-low",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=storm&cam=low&seed=63870&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-071-cl-storm-high",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=storm&cam=high&seed=63911&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-072-cl-storm-bank",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=storm&cam=bank&seed=63952&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-073-cl-night-forward",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=night&cam=forward&seed=63993&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-074-cl-night-low",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=night&cam=low&seed=64034&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-075-cl-night-high",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=night&cam=high&seed=64075&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-076-cl-night-bank",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=night&cam=bank&seed=64116&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-077-cl-canyon-forward",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=canyon&cam=forward&seed=64157&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-078-cl-canyon-low",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=canyon&cam=low&seed=64198&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-079-cl-canyon-high",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=canyon&cam=high&seed=64239&speed=1.00&autostart=1"
+  },
+  {
+    "name": "advrender1-080-cl-canyon-bank",
+    "scene": "scenes/cloud-flythrough.html",
+    "seconds": 4.0,
+    "size": "720x1280",
+    "fps": 30,
+    "params": "mode=canyon&cam=bank&seed=64280&speed=1.00&autostart=1"
+  }
+]

@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Color War</title>
+<!-- ============================================================
+  COLOR WAR — a self-playing "which colour wins?" battle. Balls of
+  four colours bounce in an arena; when two different colours collide
+  a coin-flip decides which one converts the other, so the lead seesaws
+  until one colour takes over the whole board. Comment-bait by design,
+  seeded so every render is a different war. Pure Canvas-2D, fast.
+
+  Contract params:
+    ?autostart=1  ?seed=N  ?balls=44  ?prompt=TEXT
+    ?hud=0  ?brand=TEXT  ?fixedstep=1
+   ============================================================ -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#eef2ff; --dim:#9fb0cf; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#0a0d16}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:14px;background:radial-gradient(ellipse at 50% 42%,rgba(18,20,40,.4),rgba(4,6,12,.82) 75%);
+    transition:opacity 1.1s ease;text-align:center;padding:24px}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:700;font-size:clamp(40px,8vw,96px);
+    letter-spacing:.16em;text-indent:.16em;
+    background:linear-gradient(90deg,#ff5a5a,#ffd24a,#5ad86e,#5aa8ff);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:var(--dim)}
+  #boot .start{margin-top:18px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:#ffd24a;animation:p 2.4s ease-in-out infinite}
+  @keyframes p{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#5e6c8c}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" class="ghost"><div id="keys">H&nbsp;hide</div></div>
+<div id="boot">
+  <h1>COLOR&nbsp;WAR</h1>
+  <div class="sub">pick a colour before it's over</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+<script>
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';
+(function(){ const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+function showFatal(title,msg){
+  window.__FATAL__=title; const b=document.getElementById('boot'); if(b) b.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#0a0d16;color:#eef2ff;font-family:Inter,sans-serif';
+  d.innerHTML='<div><div style="letter-spacing:.2em;color:#9fb0cf;font-size:13px">'+title+'</div><div style="margin-top:14px;color:#aab8d6;font-size:13px">'+msg+'</div></div>';
+  document.body.appendChild(d);
+}
+try{ main(); }catch(e){ showFatal('SCENE FAILED TO BUILD', String(e&&e.message||e)); }
+
+function main(){
+const R=Math.random;
+const cv=document.getElementById('c'), g=cv.getContext('2d');
+let W=cv.width=innerWidth, H=cv.height=innerHeight;
+
+const COLORS=[
+  {name:'RED',   hex:'#ff4d57', glow:'#ff8a90', note:261.63},
+  {name:'BLUE',  hex:'#3f8cff', glow:'#8fb8ff', note:329.63},
+  {name:'GREEN', hex:'#3fd86e', glow:'#9bf0b4', note:392.0},
+  {name:'GOLD',  hex:'#ffce3a', glow:'#ffe79a', note:493.88},
+];
+const K=COLORS.length;
+const NB=Math.max(12,Math.min(64,parseInt(PARAMS.get('balls'))||38));
+const promptText=PARAMS.get('prompt')||'';
+const brandText=PARAMS.get('brand')||'';
+
+/* ---------- audio ---------- */
+let ac=null,master=null,drone=null,droneG=null,started=false;
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor(); comp.threshold.value=-15; comp.ratio.value=5;
+  master=ac.createGain(); master.gain.value=0.5; master.connect(comp); comp.connect(ac.destination);
+  drone=ac.createOscillator(); drone.type='sawtooth'; drone.frequency.value=44;
+  const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=220;
+  droneG=ac.createGain(); droneG.gain.value=0.04; drone.connect(lp); lp.connect(droneG); droneG.connect(master); drone.start();
+}
+let blipTimer=0;
+function blip(freq){
+  if(!ac||blipTimer>0) return; blipTimer=0.018;
+  const t=ac.currentTime; const o=ac.createOscillator(); o.type='triangle'; o.frequency.value=freq;
+  const gg=ac.createGain(); gg.gain.setValueAtTime(0.0001,t); gg.gain.exponentialRampToValueAtTime(0.06,t+0.005); gg.gain.exponentialRampToValueAtTime(0.0001,t+0.12);
+  o.connect(gg); gg.connect(master); o.start(t); o.stop(t+0.13);
+}
+function fanfare(col){
+  if(!ac) return; const t=ac.currentTime; const base=COLORS[col].note;
+  [1,1.26,1.5,2].forEach((m,i)=>{ const o=ac.createOscillator(); o.type='triangle'; o.frequency.value=base*m;
+    const gg=ac.createGain(); gg.gain.setValueAtTime(0.0001,t+i*0.1); gg.gain.exponentialRampToValueAtTime(0.16,t+i*0.1+0.03); gg.gain.exponentialRampToValueAtTime(0.0001,t+i*0.1+0.9);
+    o.connect(gg); gg.connect(master); o.start(t+i*0.1); o.stop(t+i*0.1+1); });
+}
+
+/* ---------- arena + balls ---------- */
+let AX,AY,AW,AH,RAD;
+function layout(){ W=cv.width=innerWidth; H=cv.height=innerHeight;
+  const m=Math.min(W,H)*0.06; AX=m; AY=H*0.16; AW=W-2*m; AH=H*0.62;
+  RAD=Math.max(8, Math.sqrt(AW*AH/NB)/4.3);
+}
+layout();
+let balls=[], counts=[], T=0, state='war', winner=-1, resetAt=0;
+function newWar(){
+  balls=[]; counts=new Array(K).fill(0);
+  for(let i=0;i<NB;i++){
+    const col=i%K;                      // even split
+    const a=R()*6.283, sp=175+R()*85;
+    balls.push({x:AX+RAD+R()*(AW-2*RAD), y:AY+RAD+R()*(AH-2*RAD), vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, c:col});
+    counts[col]++;
+  }
+  // de-overlap a little
+  for(let k=0;k<3;k++) for(let i=0;i<balls.length;i++) for(let j=i+1;j<balls.length;j++) sep(balls[i],balls[j]);
+  state='war'; winner=-1; T=0;
+}
+function sep(a,b){ const dx=b.x-a.x,dy=b.y-a.y; let d=Math.hypot(dx,dy)||0.01; const o=2*RAD-d;
+  if(o>0){ const nx=dx/d,ny=dy/d,p=o/2; a.x-=nx*p; a.y-=ny*p; b.x+=nx*p; b.y+=ny*p; } }
+newWar();
+
+function step(dt){
+  T+=dt; if(blipTimer>0) blipTimer-=dt;
+  const sub=2, h=dt/sub;
+  for(let s=0;s<sub;s++){
+    for(const b of balls){ b.x+=b.vx*h; b.y+=b.vy*h;
+      if(b.x<AX+RAD){ b.x=AX+RAD; b.vx=Math.abs(b.vx); } else if(b.x>AX+AW-RAD){ b.x=AX+AW-RAD; b.vx=-Math.abs(b.vx); }
+      if(b.y<AY+RAD){ b.y=AY+RAD; b.vy=Math.abs(b.vy); } else if(b.y>AY+AH-RAD){ b.y=AY+AH-RAD; b.vy=-Math.abs(b.vy); }
+    }
+    for(let i=0;i<balls.length;i++) for(let j=i+1;j<balls.length;j++){
+      const a=balls[i],b=balls[j]; const dx=b.x-a.x,dy=b.y-a.y; const d2=dx*dx+dy*dy;
+      if(d2< (2*RAD)*(2*RAD) && d2>0.0001){
+        const d=Math.sqrt(d2), nx=dx/d, ny=dy/d;
+        // elastic exchange along normal
+        const dvx=b.vx-a.vx, dvy=b.vy-a.vy, p=dvx*nx+dvy*ny;
+        if(p<0){ a.vx+=p*nx; a.vy+=p*ny; b.vx-=p*nx; b.vy-=p*ny; }
+        const ov=2*RAD-d; a.x-=nx*ov/2; a.y-=ny*ov/2; b.x+=nx*ov/2; b.y+=ny*ov/2;
+        // colour war: a coin-flip converts the loser (only while the war is on)
+        if(state==='war' && a.c!==b.c){
+          // fair 50/50 early (real drama), then leads snowball after ~22s so
+          // every clip resolves to a clear winner in frame
+          let pa=0.5;
+          if(T>8){ const bias=Math.min(0.46,(T-8)*0.03);
+            pa = counts[a.c]>counts[b.c]?0.5+bias : counts[a.c]<counts[b.c]?0.5-bias : 0.5; }
+          if(R()<pa){ counts[b.c]--; b.c=a.c; counts[a.c]++; blip(COLORS[a.c].note); }
+          else { counts[a.c]--; a.c=b.c; counts[b.c]++; blip(COLORS[b.c].note); }
+        }
+      }
+    }
+  }
+  // win check
+  if(state==='war'){
+    let lead=0,leadc=0; for(let c=0;c<K;c++){ if(counts[c]>lead){ lead=counts[c]; leadc=c; } }
+    const frac=lead/NB;
+    if(ac){ droneG.gain.setTargetAtTime(0.03+frac*0.1,ac.currentTime,0.2); drone.frequency.setTargetAtTime(44+frac*30,ac.currentTime,0.3); }
+    if(lead>=NB*0.85 || T>36){ state='win'; winner=leadc; if(started) fanfare(winner); }
+  } else if(state==='win'){
+    if(T>=resetAt) newWar();
+  }
+}
+
+/* ---------- draw ---------- */
+function rrect(x,y,w,h,r){ g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+function draw(){
+  const bg=g.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#0c1020'); bg.addColorStop(1,'#070912');
+  g.fillStyle=bg; g.fillRect(0,0,W,H);
+  // arena
+  g.fillStyle='rgba(255,255,255,0.025)'; rrect(AX,AY,AW,AH,18); g.fill();
+  g.strokeStyle='rgba(255,255,255,0.12)'; g.lineWidth=2; rrect(AX,AY,AW,AH,18); g.stroke();
+  // balls
+  for(const b of balls){ const C=COLORS[b.c];
+    g.globalCompositeOperation='lighter'; g.fillStyle=hexA(C.glow,0.25); g.beginPath(); g.arc(b.x,b.y,RAD*1.7,0,6.28); g.fill();
+    g.globalCompositeOperation='source-over'; g.fillStyle=C.hex; g.beginPath(); g.arc(b.x,b.y,RAD,0,6.28); g.fill();
+    g.fillStyle='rgba(255,255,255,0.5)'; g.beginPath(); g.arc(b.x-RAD*0.3,b.y-RAD*0.3,RAD*0.32,0,6.28); g.fill();
+  }
+  drawHUD();
+}
+function hexA(hex,a){ const n=parseInt(hex.slice(1),16); return 'rgba('+((n>>16)&255)+','+((n>>8)&255)+','+(n&255)+','+a+')'; }
+function drawHUD(){
+  // title
+  g.textAlign='center'; g.font='800 26px Inter,Arial'; g.fillStyle='#eef2ff';
+  g.fillText('WHICH COLOR WINS?', W/2, AY-44);
+  // tally bars (stacked %)
+  const by=AY-30, bw=AW, bx=AX, bh=16; let cx=bx;
+  for(let c=0;c<K;c++){ const w=bw*counts[c]/NB; g.fillStyle=COLORS[c].hex; g.fillRect(cx,by,w,bh); cx+=w; }
+  g.strokeStyle='rgba(255,255,255,0.18)'; g.lineWidth=1; g.strokeRect(bx,by,bw,bh);
+  // per-colour counts row
+  g.font='700 15px Inter,Arial'; g.textBaseline='alphabetic';
+  const cw=AW/K;
+  for(let c=0;c<K;c++){ const x=AX+cw*c+cw/2;
+    g.textAlign='center'; g.fillStyle=COLORS[c].hex; g.beginPath(); g.arc(x-26,AY+AH+30,7,0,6.28); g.fill();
+    g.fillStyle='#eef2ff'; g.fillText(COLORS[c].name+' '+counts[c], x+6, AY+AH+35);
+  }
+  // winner banner
+  if(state==='win'){
+    g.fillStyle='rgba(6,8,16,0.55)'; g.fillRect(0,H*0.40,W,H*0.2);
+    g.textAlign='center'; g.fillStyle=COLORS[winner].hex; g.font='800 30px Inter,Arial';
+    g.fillText(COLORS[winner].name+' WINS', W/2, H*0.47);
+    g.fillStyle='#eef2ff'; g.font='600 16px Inter,Arial';
+    g.fillText(Math.round(100*counts[winner]/NB)+'% of the board', W/2, H*0.51);
+  }
+  // prompt overlay
+  if(promptText){
+    const nch=Math.min(promptText.length,Math.floor(Math.max(0,T-0.3)/0.05));
+    const shown=promptText.slice(0,nch), caret=(nch<promptText.length&&(Math.floor(T*2)%2===0))?'|':'';
+    const bx2=18,by2=H-92,bw2=W-36,bh2=54; g.fillStyle='rgba(8,14,28,0.62)'; rrect(bx2,by2,bw2,bh2,14); g.fill();
+    g.strokeStyle='rgba(140,200,255,0.5)'; g.lineWidth=2; g.stroke();
+    g.textAlign='left'; g.fillStyle='#7fa8d8'; g.font='600 12px Inter,Arial'; g.fillText('PROMPT',bx2+22,by2+20);
+    g.fillStyle='#eef2ff'; g.font='500 20px Inter,Arial'; g.fillText('“'+shown+caret+'”',bx2+22,by2+42,bw2-40);
+  }
+  if(brandText){ g.textAlign='center'; g.font="600 38px 'Cormorant Garamond',Georgia,serif"; g.fillStyle='rgba(255,255,255,0.12)'; g.fillText(brandText.toUpperCase(),W/2,H*0.93); }
+  // footer
+  g.textAlign='center'; g.fillStyle='rgba(159,176,207,0.5)'; g.font='600 12px Inter,Arial'; g.fillText('COLOR WAR · comment your team', W/2, H-20);
+}
+
+/* ---------- ui / harness ---------- */
+const hud=document.getElementById('hud');
+function start(){ if(started) return; started=true;
+  try{ initAudio(); if(ac&&ac.state==='suspended') ac.resume(); }catch(e){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost'); setTimeout(()=>hud.classList.add('ghost'),4000); }
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{ if(e.key.toLowerCase()==='h') hud.classList.toggle('ghost'); });
+addEventListener('resize',()=>{ layout(); });
+window.__start=start;
+if(PARAMS.get('hud')==='0') hud.style.display='none';
+if(PARAMS.get('autostart')==='1') setTimeout(start,150);
+
+/* pre-roll so frame 1 already has a war underway */
+for(let i=0;i<60;i++) step(1/30);
+
+window.__tick=(dt)=>{ step(dt); draw(); };
+let last=performance.now();
+function loop(){ requestAnimationFrame(loop); const now=performance.now(); let dt=(now-last)/1000; last=now; if(dt>0.05) dt=0.05; step(dt); draw(); }
+if(!FIXED) loop();
+draw();
+window.__READY__=true;
+} /* end main */
+</script>
+</body>
+</html>

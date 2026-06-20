@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Piano Visualizer</title>
+<!-- ============================================================
+  PIANO VISUALIZER — an original melody (composed here, no copyright)
+  played on a falling-note "Synthesia" visualizer: note bars descend
+  onto a piano keyboard, each key lights and rings a soft electric-piano
+  tone as its bar lands. Right-hand melody + left-hand bass over a
+  C–Am–F–G loop. Pure Canvas-2D, fast, deterministic.
+
+  Contract params:  ?autostart=1  ?seed=N  ?bpm=92  ?prompt=TEXT
+                    ?hud=0  ?brand=TEXT  ?fixedstep=1
+   ============================================================ -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#eaf2ff; --dim:#94a6c8; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#070912}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:14px;background:radial-gradient(ellipse at 50% 42%,rgba(16,20,44,.42),rgba(4,5,12,.82) 75%);
+    transition:opacity 1.1s ease;text-align:center;padding:24px}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:600;font-size:clamp(36px,6.5vw,88px);
+    letter-spacing:.18em;text-indent:.18em;
+    background:linear-gradient(90deg,#5ad8ff,#9a8cff,#ff7ad8);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:var(--dim)}
+  #boot .start{margin-top:18px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:#5ad8ff;animation:p 2.4s ease-in-out infinite}
+  @keyframes p{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#566080}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" class="ghost"><div id="keys">H&nbsp;hide</div></div>
+<div id="boot">
+  <h1>NOCTURNE</h1>
+  <div class="sub">an original melody, played by the machine</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+<script>
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';
+(function(){ const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+function showFatal(title,msg){
+  window.__FATAL__=title; const b=document.getElementById('boot'); if(b) b.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#070912;color:#eaf2ff;font-family:Inter,sans-serif';
+  d.innerHTML='<div><div style="letter-spacing:.2em;color:#94a6c8;font-size:13px">'+title+'</div><div style="margin-top:14px;color:#aab8d6;font-size:13px">'+msg+'</div></div>';
+  document.body.appendChild(d);
+}
+try{ main(); }catch(e){ showFatal('SCENE FAILED TO BUILD', String(e&&e.message||e)); }
+
+function main(){
+const R=Math.random;
+const cv=document.getElementById('c'), g=cv.getContext('2d');
+let W=cv.width=innerWidth, H=cv.height=innerHeight;
+const BPM=Math.max(60,Math.min(140,parseInt(PARAMS.get('bpm'))||92));
+const SPB=60/BPM;                         // seconds per beat
+const promptText=PARAMS.get('prompt')||'';
+const brandText=PARAMS.get('brand')||'';
+
+/* ---------- the composition (original — degrees over a C–Am–F–G loop) ----------
+   note = MIDI, b = start beat, d = beats, hand: 1=right(melody) 0=left(bass)  */
+const PHRASE=[
+  // RH melody (flowing line)
+  [64,0,1,1],[67,1,1,1],[72,2,1,1],[71,3,1,1],
+  [69,4,1,1],[67,5,1,1],[64,6,1,1],[67,7,1,1],
+  [65,8,1,1],[69,9,1,1],[67,10,1,1],[64,11,1,1],
+  [62,12,1,1],[64,13,1,1],[67,14,2,1],
+  // LH bass (held roots: C Am F G)
+  [48,0,4,0],[45,4,4,0],[41,8,4,0],[43,12,4,0],
+  // LH gentle fifths for body
+  [55,0,2,0],[52,4,2,0],[48,8,2,0],[50,12,2,0],
+];
+const LOOPB=16;                            // beats per loop
+// expand to a long schedule covering the clip
+const score=[];
+for(let rep=0;rep<6;rep++) for(const n of PHRASE){
+  score.push({midi:n[0], t:(n[1]+rep*LOOPB)*SPB, dur:n[2]*SPB, hand:n[3], fired:false});
+}
+function mfreq(m){ return 440*Math.pow(2,(m-69)/12); }
+
+/* ---------- audio (soft electric piano) ---------- */
+let ac=null,master=null,started=false;
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor(); comp.threshold.value=-18; comp.ratio.value=3;
+  master=ac.createGain(); master.gain.value=0.5; master.connect(comp); comp.connect(ac.destination);
+  // soft pad bed
+  const o=ac.createOscillator(); o.type='sine'; o.frequency.value=130.8;
+  const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=300;
+  const gg=ac.createGain(); gg.gain.value=0.02; o.connect(lp); lp.connect(gg); gg.connect(master); o.start();
+}
+function piano(freq,vel,bass){
+  if(!ac) return; const t=ac.currentTime, D=bass?2.2:1.5;
+  const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.setValueAtTime(bass?1400:3600,t); lp.frequency.exponentialRampToValueAtTime(bass?300:700,t+D);
+  const g0=ac.createGain(); g0.gain.setValueAtTime(0.0001,t); g0.gain.exponentialRampToValueAtTime((bass?0.16:0.2)*vel,t+0.008); g0.gain.exponentialRampToValueAtTime(0.0001,t+D);
+  lp.connect(g0); g0.connect(master);
+  [[1,1],[2,0.4],[3,0.16],[4.01,0.08]].forEach(([p,a])=>{ const o=ac.createOscillator(); o.type=p===1?'triangle':'sine'; o.frequency.value=freq*p;
+    const gg=ac.createGain(); gg.gain.value=a; o.connect(gg); gg.connect(lp); o.start(t); o.stop(t+D+0.05); });
+}
+
+/* ---------- keyboard layout ---------- */
+const LO=41, HI=76;                        // F2 .. E5
+const WHITE_PC=[0,2,4,5,7,9,11];
+const whites=[]; for(let m=LO;m<=HI;m++){ if(WHITE_PC.indexOf(m%12)>=0) whites.push(m); }
+let kbY, kbH, ww;
+function layout(){ W=cv.width=innerWidth; H=cv.height=innerHeight; kbH=Math.min(150,H*0.13); kbY=H-kbH; ww=W/whites.length; }
+layout();
+function keyInfo(m){ const pc=m%12;
+  if(WHITE_PC.indexOf(pc)>=0){ const i=whites.indexOf(m); return {x:i*ww, w:ww, cx:i*ww+ww/2, black:false}; }
+  const i=whites.indexOf(m-1); const x=i*ww+ww*0.62; const w=ww*0.7; return {x, w, cx:x+w/2, black:true};
+}
+const lit={};                              // midi -> light amount
+
+/* ---------- particles ---------- */
+const sparks=[];
+function burst(x,y,col){ for(let i=0;i<10;i++){ const a=-1.57+(R()-0.5)*2.4, sp=40+R()*110;
+  sparks.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:0,max:0.5+R()*0.4,col}); } }
+
+/* ---------- sim ---------- */
+const LOOKAHEAD=2.4;                        // s a note bar is visible before it lands
+let T=0;
+const RHC='#5ad8ff', LHC='#b78cff';
+function step(dt){
+  T+=dt;
+  for(const n of score){ if(!n.fired && T>=n.t){ n.fired=true;
+    if(started) piano(mfreq(n.midi), n.hand?1:0.8, !n.hand);
+    lit[n.midi]=1; const k=keyInfo(n.midi); burst(k.cx, kbY, n.hand?RHC:LHC);
+  } }
+  for(const m in lit){ lit[m]-=dt*2.2; if(lit[m]<=0) delete lit[m]; }
+  for(const s of sparks){ if(s.life>=s.max) continue; s.life+=dt; s.x+=s.vx*dt; s.y+=s.vy*dt; s.vy+=180*dt; }
+  for(let i=sparks.length-1;i>=0;i--) if(sparks[i].life>=sparks[i].max) sparks.splice(i,1);
+  // continuous: when near the end of the schedule, reset everyone's fired + T (seamless-ish loop)
+  if(T> (5*LOOPB)*SPB){ T-= (4*LOOPB)*SPB; for(const n of score) n.fired = n.t < T - 0.02; }
+}
+
+/* ---------- draw ---------- */
+function hexA(hex,a){ const n=parseInt(hex.slice(1),16); return 'rgba('+((n>>16)&255)+','+((n>>8)&255)+','+(n&255)+','+a+')'; }
+function draw(){
+  const bg=g.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#0a0e22'); bg.addColorStop(0.7,'#0a0c1a'); bg.addColorStop(1,'#06070f');
+  g.fillStyle=bg; g.fillRect(0,0,W,H);
+  // soft vertical guide glow per octave
+  // falling note bars
+  const px=kbY/LOOKAHEAD;                   // pixels per second of fall
+  for(const n of score){
+    const dt0=n.t-T;                         // time until it lands
+    if(dt0> LOOKAHEAD+0.1 || dt0< -n.dur-0.3) continue;
+    const k=keyInfo(n.midi);
+    const bottom=kbY - dt0*px;               // bottom edge lands on the keyboard at dt0=0
+    const hgt=Math.max(8, n.dur*px);
+    const top=bottom-hgt;
+    const col=n.hand?RHC:LHC;
+    const near=Math.max(0,1-Math.abs(dt0)/0.4);
+    g.globalCompositeOperation='lighter';
+    g.fillStyle=hexA(col, 0.18+near*0.2);
+    roundRect(k.x+2, top, k.w-4, hgt, 5); g.fill();
+    g.globalCompositeOperation='source-over';
+    g.fillStyle=hexA(col, 0.85);
+    roundRect(k.x+2, top, k.w-4, hgt, 5); g.fill();
+    g.fillStyle='rgba(255,255,255,0.35)'; g.fillRect(k.x+4, top+2, k.w-8, 2);
+  }
+  // sparks
+  g.globalCompositeOperation='lighter';
+  for(const s of sparks){ const a=Math.max(0,1-s.life/s.max); g.fillStyle=hexA(s.col,a); g.beginPath(); g.arc(s.x,s.y,2.2*a+0.6,0,6.28); g.fill(); }
+  g.globalCompositeOperation='source-over';
+  // keyboard: white keys
+  for(let i=0;i<whites.length;i++){ const m=whites[i], x=i*ww, l=lit[m]||0;
+    g.fillStyle = l>0? mix('#ffffff',RHC,1-l) : '#eef2f8';
+    if(l>0){ g.fillStyle = hand(m)? lerpHex('#dfefff',RHC,l*0.7) : lerpHex('#ece4ff',LHC,l*0.7); }
+    g.fillRect(x+0.5,kbY,ww-1,kbH);
+    g.strokeStyle='rgba(0,0,0,0.25)'; g.lineWidth=1; g.strokeRect(x+0.5,kbY,ww-1,kbH);
+    if(l>0){ g.fillStyle=hexA(hand(m)?RHC:LHC,0.5*l); g.fillRect(x+0.5,kbY,ww-1,6); }
+  }
+  // black keys on top
+  for(let m=LO;m<=HI;m++){ if(WHITE_PC.indexOf(m%12)>=0) continue; const k=keyInfo(m), l=lit[m]||0;
+    g.fillStyle = l>0? lerpHex('#2a2f3a', (hand(m)?RHC:LHC), l) : '#15171f';
+    g.fillRect(k.x,kbY,k.w,kbH*0.62);
+    if(l>0){ g.fillStyle=hexA(hand(m)?RHC:LHC,0.6*l); g.fillRect(k.x,kbY,k.w,5); }
+  }
+  // keyboard top edge glow line
+  g.fillStyle='rgba(120,180,255,0.25)'; g.fillRect(0,kbY-2,W,2);
+  drawHUD();
+}
+function hand(m){ // is this note currently part of the RH (above C4)? approx for colour
+  return m>=60;
+}
+function roundRect(x,y,w,h,r){ r=Math.min(r,w/2,h/2); g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+function lerpHex(a,b,t){ const A=parseInt(a.slice(1),16),B=parseInt(b.slice(1),16);
+  const r=Math.round(((A>>16)&255)+(((B>>16)&255)-((A>>16)&255))*t), gg=Math.round(((A>>8)&255)+(((B>>8)&255)-((A>>8)&255))*t), bb=Math.round((A&255)+((B&255)-(A&255))*t);
+  return 'rgb('+r+','+gg+','+bb+')'; }
+function mix(a,b,t){ return lerpHex(a,b,t); }
+function drawHUD(){
+  g.textAlign='center'; g.fillStyle='rgba(148,166,200,0.55)'; g.font='600 13px Inter,Arial';
+  g.fillText('“NOCTURNE” · original melody, composed + visualised by AI', W/2, 34);
+  if(promptText){
+    const nch=Math.min(promptText.length,Math.floor(Math.max(0,T-0.3)/0.05));
+    const shown=promptText.slice(0,nch), caret=(nch<promptText.length&&(Math.floor(T*2)%2===0))?'|':'';
+    const bx=18,by=52,bw=W-36,bh=54; g.fillStyle='rgba(8,14,28,0.6)'; roundRect(bx,by,bw,bh,14); g.fill();
+    g.strokeStyle='rgba(140,200,255,0.5)'; g.lineWidth=2; g.stroke();
+    g.textAlign='left'; g.fillStyle='#7fa8d8'; g.font='600 12px Inter,Arial'; g.fillText('PROMPT',bx+22,by+20);
+    g.fillStyle='#eaf2ff'; g.font='500 19px Inter,Arial'; g.fillText('“'+shown+caret+'”',bx+22,by+42,bw-40);
+  }
+  if(brandText){ g.textAlign='center'; g.font="600 36px 'Cormorant Garamond',Georgia,serif"; g.fillStyle='rgba(255,255,255,0.12)'; g.fillText(brandText.toUpperCase(),W/2,kbY-30); }
+}
+
+/* ---------- ui / harness ---------- */
+const hud=document.getElementById('hud');
+function start(){ if(started) return; started=true;
+  try{ initAudio(); if(ac&&ac.state==='suspended') ac.resume(); }catch(e){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost'); setTimeout(()=>hud.classList.add('ghost'),4000); }
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{ if(e.key.toLowerCase()==='h') hud.classList.toggle('ghost'); });
+addEventListener('resize',layout);
+window.__start=start;
+if(PARAMS.get('hud')==='0') hud.style.display='none';
+if(PARAMS.get('autostart')==='1') setTimeout(start,150);
+
+/* pre-roll so frame 1 already has bars descending */
+for(let i=0;i<Math.round(LOOKAHEAD*0.7*30);i++) step(1/30);
+
+window.__tick=(dt)=>{ step(dt); draw(); };
+let last=performance.now();
+function loop(){ requestAnimationFrame(loop); const now=performance.now(); let dt=(now-last)/1000; last=now; if(dt>0.05) dt=0.05; step(dt); draw(); }
+if(!FIXED) loop();
+draw();
+window.__READY__=true;
+} /* end main */
+</script>
+</body>
+</html>

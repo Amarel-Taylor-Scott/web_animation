@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fireworks Finale</title>
+<!-- ============================================================
+  FIREWORKS FINALE — a self-playing fireworks show over a city
+  skyline reflected in water. Every shell bursts on the next note of
+  a pentatonic melody (so it plays itself in tune), with synthesized
+  whistle / boom / crackle / bell. Pure Canvas-2D — no WebGL, renders
+  anywhere, fast. Deterministic via ?seed + fixed-step __tick(dt).
+
+  Contract params:
+    ?autostart=1  ?seed=N  ?mood=classic|gold|rainbow|aqua
+    ?prompt=TEXT  ?hud=0  ?brand=TEXT  ?fixedstep=1
+   ============================================================ -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#eef2ff; --dim:#9fb0cf; --gold:#ffd884; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#05060f}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:16px;background:radial-gradient(ellipse at 50% 42%,rgba(14,18,42,.4),rgba(3,4,11,.82) 75%);
+    transition:opacity 1.2s ease;text-align:center;padding:24px}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:600;font-size:clamp(38px,7vw,92px);
+    letter-spacing:.24em;text-indent:.24em;
+    background:linear-gradient(180deg,#fff 18%,#ffd884 58%,#ff7aa8);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:var(--dim)}
+  #boot .start{margin-top:22px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:var(--gold);animation:p 2.4s ease-in-out infinite}
+  @keyframes p{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#5e6c8c}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" class="ghost"><div id="keys">H&nbsp;hide</div></div>
+<div id="boot">
+  <h1>FIREWORKS</h1>
+  <div class="sub">the sky plays a melody</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+<script>
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';
+(function(){ const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+function showFatal(title,msg){
+  window.__FATAL__=title; const b=document.getElementById('boot'); if(b) b.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#05060f;color:#eef2ff;font-family:Inter,sans-serif';
+  d.innerHTML='<div><div style="letter-spacing:.2em;color:#9fb0cf;font-size:13px">'+title+'</div><div style="margin-top:14px;color:#aab8d6;font-size:13px">'+msg+'</div></div>';
+  document.body.appendChild(d);
+}
+try{ main(); }catch(e){ showFatal('SCENE FAILED TO BUILD', String(e&&e.message||e)); }
+
+function main(){
+const R=Math.random;
+const cv=document.getElementById('c'), g=cv.getContext('2d');
+let W=cv.width=innerWidth, H=cv.height=innerHeight;
+
+let mood=(PARAMS.get('mood')||'classic').toLowerCase();
+const PALS={
+  classic:[[ '#ff5a6e','#ffd84a','#5ad8ff','#9affb0','#c98aff','#ffffff' ]],
+  gold:   [[ '#ffd24a','#ffb02a','#ffe8a0','#ff8a3a','#fff4d0','#ffcf6a' ]],
+  rainbow:[[ '#ff5a6e','#ff9a3a','#ffe04a','#5affa0','#5ad8ff','#c98aff' ]],
+  aqua:   [[ '#5ad8ff','#9affe0','#5a9aff','#c0f0ff','#7affc0','#ffffff' ]],
+};
+if(!PALS[mood]) mood='classic';
+const PAL=PALS[mood][0];
+const promptText=PARAMS.get('prompt')||'';
+const brandText=PARAMS.get('brand')||'';
+
+/* ---------- audio ---------- */
+let ac=null,master=null,started=false;
+function nbuf(sec){ const b=ac.createBuffer(1,ac.sampleRate*sec|0,ac.sampleRate),d=b.getChannelData(0);
+  for(let i=0;i<d.length;i++) d[i]=R()*2-1; return b; }
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor(); comp.threshold.value=-16; comp.ratio.value=4;
+  master=ac.createGain(); master.gain.value=0.6; master.connect(comp); comp.connect(ac.destination);
+  // soft night-air pad so it's never silent
+  const o=ac.createOscillator(); o.type='sine'; o.frequency.value=110;
+  const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=200;
+  const gg=ac.createGain(); gg.gain.value=0.025; o.connect(lp); lp.connect(gg); gg.connect(master); o.start();
+}
+function whistle(){
+  if(!ac) return; const t=ac.currentTime;
+  const o=ac.createOscillator(); o.type='triangle'; o.frequency.setValueAtTime(380,t); o.frequency.exponentialRampToValueAtTime(1500,t+0.85);
+  const gg=ac.createGain(); gg.gain.setValueAtTime(0.0001,t); gg.gain.exponentialRampToValueAtTime(0.05,t+0.1); gg.gain.exponentialRampToValueAtTime(0.0001,t+0.9);
+  o.connect(gg); gg.connect(master); o.start(t); o.stop(t+0.95);
+}
+function boom(power){
+  if(!ac) return; const t=ac.currentTime;
+  const o=ac.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(120,t); o.frequency.exponentialRampToValueAtTime(38,t+0.4);
+  const gg=ac.createGain(); gg.gain.setValueAtTime(0.0001,t); gg.gain.exponentialRampToValueAtTime(0.4*power,t+0.01); gg.gain.exponentialRampToValueAtTime(0.0001,t+0.5);
+  o.connect(gg); gg.connect(master); o.start(t); o.stop(t+0.55);
+  const s=ac.createBufferSource(); s.buffer=nbuf(0.3); const bp=ac.createBiquadFilter(); bp.type='lowpass'; bp.frequency.value=900;
+  const ng=ac.createGain(); ng.gain.setValueAtTime(0.18*power,t); ng.gain.exponentialRampToValueAtTime(0.0001,t+0.3);
+  s.connect(bp); bp.connect(ng); ng.connect(master); s.start(t); s.stop(t+0.32);
+}
+function crackle(){
+  if(!ac) return; const t0=ac.currentTime;
+  for(let i=0;i<5;i++){ const t=t0+R()*0.5; const s=ac.createBufferSource(); s.buffer=nbuf(0.05);
+    const bp=ac.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=2500+R()*2500; bp.Q.value=3;
+    const gg=ac.createGain(); gg.gain.setValueAtTime(0.06,t); gg.gain.exponentialRampToValueAtTime(0.0001,t+0.06);
+    s.connect(bp); bp.connect(gg); gg.connect(master); s.start(t); s.stop(t+0.07); }
+}
+function bell(freq){
+  if(!ac) return; const t=ac.currentTime;
+  [1,2.0,3.01,4.2].forEach((p,i)=>{ const o=ac.createOscillator(); o.type='sine'; o.frequency.value=freq*p;
+    const gg=ac.createGain(); const v=[0.14,0.07,0.04,0.02][i];
+    gg.gain.setValueAtTime(0.0001,t); gg.gain.exponentialRampToValueAtTime(v,t+0.01); gg.gain.exponentialRampToValueAtTime(0.0001,t+1.6);
+    o.connect(gg); gg.connect(master); o.start(t); o.stop(t+1.7); });
+}
+// C major pentatonic phrase (degrees over octaves) → the melody each burst advances
+const MEL=[0,2,4,7,9, 12,9,7, 4,7,9,12, 16,14,12,9, 7,9,12,7, 4,2,0,4].map(d=>261.63*Math.pow(2,d/12));
+let melI=0;
+function nextNote(){ const f=MEL[melI%MEL.length]; melI++; return f; }
+
+/* ---------- world ---------- */
+let waterY, sky=[];
+function layout(){ W=cv.width=innerWidth; H=cv.height=innerHeight; waterY=H*0.74; buildSky(); }
+function buildSky(){
+  sky=[]; for(let i=0;i<160;i++) sky.push({x:R()*W,y:R()*waterY*0.95,r:0.4+R()*1.4,ph:R()*6.28,sp:0.6+R()*1.6});
+}
+// skyline silhouette (procedural buildings) — fixed by seed
+let buildings=[];
+function buildSkyline(){
+  buildings=[]; let x=-10;
+  while(x<W+10){ const w=18+R()*44, h=30+R()*150; buildings.push({x,w,h,lit:R()<0.6}); x+=w+ (R()*6); }
+}
+layout(); buildSkyline();
+
+/* ---------- particles ---------- */
+const rockets=[], sparks=[], smoke=[];
+function launch(tx,ty,type,col){
+  // a rocket rises from the skyline to its burst point by eased interpolation
+  rockets.push({sx:tx,sy:waterY-2,bx:tx,by:ty,x:tx,y:waterY-2,t:0,dur:0.85,type,col});
+  if(started) whistle();
+}
+function burst(x,y,type,col){
+  if(started){ boom(0.6+R()*0.5); bell(nextNote()); crackle(); }
+  const n=type==='willow'?96:type==='ring'?66:type==='palm'?58:122;
+  for(let i=0;i<n;i++){
+    let a,sp;
+    if(type==='ring'){ a=i/n*6.283; sp=120+R()*14; }
+    else if(type==='palm'){ a=-1.57+(R()-0.5)*1.2; sp=120+R()*120; }
+    else { a=R()*6.283; sp=(type==='willow'?40:60)+R()*(type==='willow'?70:120); }
+    const c = (type==='multi'&&R()<0.5)? PAL[(Math.floor(R()*PAL.length))] : col;
+    sparks.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:0,max:(type==='willow'?2.4:1.3)+R()*0.5,
+      col:c,grav:type==='willow'?28:46,drag:type==='willow'?0.4:0.9,size:1.4+R()*1.3,twinkle:R()<0.4,type});
+  }
+  smoke.push({x,y,r:6,a:0.22,life:0});
+}
+function spawnShell(finale){
+  const tx=W*(0.14+R()*0.72), ty=H*(0.12+R()*0.34);
+  const types=['peony','peony','willow','ring','palm','multi'];
+  const type=types[Math.floor(R()*types.length)];
+  const col=PAL[Math.floor(R()*PAL.length)];
+  launch(tx,ty,type,col);
+}
+
+/* ---------- schedule (continuous, with periodic finales) ---------- */
+let T=0, nextLaunch=0.4, finaleAt=10, inFinale=0;
+function schedule(dt){
+  T+=dt;
+  if(inFinale>0){ inFinale-=dt;
+    if(T>=nextLaunch){ spawnShell(true); nextLaunch=T+0.12+R()*0.12; }
+  } else {
+    if(T>=nextLaunch){ spawnShell(false); nextLaunch=T+0.34+R()*0.3; }
+    if(T>=finaleAt){ inFinale=3.0; finaleAt=T+8+R()*3; }
+  }
+}
+
+/* ---------- sim ---------- */
+function step(dt){
+  schedule(dt);
+  for(const r of rockets){ if(r.done) continue; r.t+=dt;
+    const k=Math.min(1,r.t/r.dur), e=1-(1-k)*(1-k);
+    r.x=r.sx+(r.bx-r.sx)*e; r.y=r.sy+(r.by-r.sy)*e;
+    if(k>=1){ r.done=1; burst(r.bx,r.by,r.type,r.col); }
+  }
+  for(let i=rockets.length-1;i>=0;i--) if(rockets[i].done) rockets.splice(i,1);
+  for(const s of sparks){ if(s.life>=s.max) continue; s.life+=dt;
+    s.x+=s.vx*dt; s.y+=s.vy*dt; s.vy+=s.grav*dt; s.vx*=(1-s.drag*dt); s.vy*=(1-s.drag*dt*0.4); }
+  for(let i=sparks.length-1;i>=0;i--) if(sparks[i].life>=sparks[i].max) sparks.splice(i,1);
+  for(const m of smoke){ m.life+=dt; m.r+=18*dt; m.a*=(1-dt*0.5); m.y-=6*dt; }
+  for(let i=smoke.length-1;i>=0;i--) if(smoke[i].a<0.01) smoke.splice(i,1);
+}
+
+/* ---------- draw ---------- */
+function drawScene(reflect){
+  // smoke
+  for(const m of smoke){ g.globalCompositeOperation='lighter'; g.fillStyle='rgba(120,120,150,'+(m.a*0.5)+')';
+    g.beginPath(); g.arc(m.x, reflect?2*waterY-m.y:m.y, m.r,0,6.28); g.fill(); }
+  // rocket trails
+  g.globalCompositeOperation='lighter';
+  for(const r of rockets){ const y=reflect?2*waterY-r.y:r.y;
+    g.strokeStyle='rgba(255,220,150,0.7)'; g.lineWidth=2; g.beginPath(); g.moveTo(r.x,y); g.lineTo(r.x, y+(reflect?-14:14)); g.stroke();
+    g.fillStyle='#fff7e0'; g.beginPath(); g.arc(r.x,y,2.2,0,6.28); g.fill(); }
+  // sparks
+  for(const s of sparks){ const f=s.life/s.max, a=Math.max(0,1-f);
+    let al=a; if(s.twinkle) al*=0.4+0.6*Math.abs(Math.sin(s.life*40));
+    const y=reflect?2*waterY-s.y:s.y;
+    g.globalCompositeOperation='lighter';
+    g.fillStyle=hexA(s.col, al);
+    const sz=s.size*(0.7+a*0.6); g.beginPath(); g.arc(s.x,y,sz,0,6.28); g.fill();
+    // short trail
+    g.strokeStyle=hexA(s.col, al*0.4); g.lineWidth=sz*0.9; g.beginPath(); g.moveTo(s.x,y); g.lineTo(s.x-s.vx*0.02,y-(reflect?-1:1)*s.vy*0.02); g.stroke();
+  }
+  g.globalCompositeOperation='source-over';
+}
+function hexA(hex,a){ const n=parseInt(hex.slice(1),16); return 'rgba('+((n>>16)&255)+','+((n>>8)&255)+','+(n&255)+','+a+')'; }
+function draw(){
+  // sky
+  const sg=g.createLinearGradient(0,0,0,waterY); sg.addColorStop(0,'#06081a'); sg.addColorStop(0.7,'#0c1230'); sg.addColorStop(1,'#161d42');
+  g.fillStyle=sg; g.fillRect(0,0,W,waterY);
+  // stars
+  for(const st of sky){ const tw=0.4+0.6*Math.abs(Math.sin(T*st.sp+st.ph));
+    g.fillStyle='rgba(255,255,255,'+(tw*0.6)+')'; g.beginPath(); g.arc(st.x,st.y,st.r,0,6.28); g.fill(); }
+  // water
+  const wg=g.createLinearGradient(0,waterY,0,H); wg.addColorStop(0,'#0a1030'); wg.addColorStop(1,'#04060f');
+  g.fillStyle=wg; g.fillRect(0,waterY,W,H-waterY);
+  // reflected fireworks (clipped to water, faded, ripple via row jitter is approximated by alpha)
+  g.save(); g.beginPath(); g.rect(0,waterY,W,H-waterY); g.clip(); g.globalAlpha=0.34; drawScene(true); g.globalAlpha=1; g.restore();
+  // skyline silhouette (over the water edge)
+  g.fillStyle='#03040c';
+  for(const b of buildings){ g.fillRect(b.x, waterY-b.h, b.w, b.h+ (H-waterY)); }
+  // building lights
+  for(const b of buildings){ if(!b.lit) continue;
+    for(let wy=waterY-b.h+6; wy<waterY-6; wy+=10) for(let wx=b.x+4; wx<b.x+b.w-4; wx+=8){
+      if(((wx*7+wy*13|0)%5)===0){ g.fillStyle='rgba(255,210,130,0.5)'; g.fillRect(wx,wy,3,4); } } }
+  // main fireworks
+  drawScene(false);
+  drawHUD();
+}
+
+/* ---------- HUD / brand / prompt ---------- */
+function rrect(x,y,w,h,r){ g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+function drawHUD(){
+  g.textAlign='center'; g.fillStyle='rgba(159,176,207,0.5)'; g.font='600 12px Inter,Arial';
+  g.fillText('FIREWORKS · the sky plays a melody', W/2, H-22);
+  if(promptText){
+    const nch=Math.min(promptText.length,Math.floor(Math.max(0,T-0.3)/0.05));
+    const shown=promptText.slice(0,nch), caret=(nch<promptText.length&&(Math.floor(T*2)%2===0))?'|':'';
+    const bx=18,by=26,bw=W-36,bh=58; g.fillStyle='rgba(8,14,28,0.62)'; rrect(bx,by,bw,bh,14); g.fill();
+    g.strokeStyle='rgba(140,200,255,0.5)'; g.lineWidth=2; g.stroke();
+    const ix=bx+26,iy=by+bh/2; g.fillStyle='#8ad8ff'; g.beginPath(); g.moveTo(ix,iy-9); g.lineTo(ix+5,iy); g.lineTo(ix,iy+9); g.lineTo(ix-5,iy); g.closePath(); g.fill();
+    g.textAlign='left'; g.fillStyle='#7fa8d8'; g.font='600 12px Inter,Arial'; g.fillText('PROMPT',bx+44,by+22);
+    g.fillStyle='#eef2ff'; g.font='500 20px Inter,Arial'; g.fillText('“'+shown+caret+'”',bx+44,by+44,bw-60);
+  }
+  if(brandText){ g.textAlign='center'; g.font="600 40px 'Cormorant Garamond',Georgia,serif"; g.fillStyle='rgba(255,216,132,0.16)'; g.fillText(brandText.toUpperCase(),W/2,H*0.9); }
+}
+
+/* ---------- ui / harness ---------- */
+const hud=document.getElementById('hud');
+function start(){ if(started) return; started=true;
+  try{ initAudio(); if(ac&&ac.state==='suspended') ac.resume(); }catch(e){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost'); setTimeout(()=>hud.classList.add('ghost'),4200); }
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{ if(e.key.toLowerCase()==='h') hud.classList.toggle('ghost'); });
+addEventListener('resize',layout);
+window.__start=start;
+if(PARAMS.get('hud')==='0') hud.style.display='none';
+if(PARAMS.get('autostart')==='1') setTimeout(start,150);
+
+/* pre-roll so frame 1 already has bursts in the air */
+for(let i=0;i<150;i++) step(1/30);
+
+window.__tick=(dt)=>{ step(dt); draw(); };
+let last=performance.now();
+function loop(){ requestAnimationFrame(loop); const now=performance.now(); let dt=(now-last)/1000; last=now; if(dt>0.05) dt=0.05; step(dt); draw(); }
+if(!FIXED) loop();
+draw();
+window.__READY__=true;
+} /* end main */
+</script>
+</body>
+</html>

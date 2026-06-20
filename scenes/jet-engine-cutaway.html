@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Jet Engine Cutaway</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#05070b}
+  body{font-family:'Inter',sans-serif;color:#edf3ff}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 42%,rgba(28,46,70,.42),rgba(4,5,9,.86) 76%);transition:opacity 1.2s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:600;font-size:clamp(30px,6vw,84px);letter-spacing:.28em;text-indent:.28em;background:linear-gradient(180deg,#fff 14%,#9ed8ff 54%,#ff9a32);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 28px rgba(110,190,255,.22))}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:#93a7bf;letter-spacing:.11em}
+  #boot .start{margin-top:24px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:#9ed8ff;animation:pulse 2.3s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#66758a;white-space:nowrap}
+  #keys span{color:#b4cbe0}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,0,.68) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost"><div id="keys"><span>1 2 3</span>&nbsp;cutaway / afterburner / airflow&nbsp;&nbsp;|&nbsp;&nbsp;<span>T</span>&nbsp;throttle&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span>&nbsp;hide</div></div>
+<div id="boot">
+  <h1>JET&nbsp;ENGINE</h1>
+  <div class="sub">air gets squeezed, burned, and thrown backward to make thrust</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+<script>
+/* Params: ?mode=cutaway|afterburner|airflow ?throttle=1 ?labels=1 */
+const PARAMS=new URLSearchParams(location.search);
+(function(){const s=PARAMS.get('seed');if(s===null)return;let a=((parseInt(s,10)||1)>>>0);Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};})();
+(function(){const brand=PARAMS.get('brand');if(!brand)return;const b=document.createElement('div');b.textContent=brand;b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;font-family:Cormorant Garamond,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;color:rgba(158,216,255,.5);pointer-events:none;white-space:nowrap;text-shadow:0 0 24px rgba(110,190,255,.3)';document.body.appendChild(b);})();
+function showFatal(title,msg){window.__FATAL__=title;document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#05070b;color:#edf3ff;font-family:Inter,sans-serif">'+title+'<br>'+msg+'</div>';}
+const cv=document.createElement('canvas');document.body.appendChild(cv);const g=cv.getContext('2d');if(!g)showFatal('NO 2D CANVAS','This browser refused a 2D context.');
+let W=0,H=0,DPR=1,mode=PARAMS.get('mode')||'cutaway';if(!['cutaway','afterburner','airflow'].includes(mode))mode='cutaway';
+let throttle=Math.max(.35,Math.min(2.2,parseFloat(PARAMS.get('throttle')||'1.05'))), labels=PARAMS.get('labels')!=='0';
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';g.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener('resize',resize);resize();
+const air=[];for(let i=0;i<760;i++)air.push({x:Math.random(),y:.36+Math.random()*.28,z:Math.random(),heat:0});
+let spin=0,elapsed=0;
+let ac=null,master=null,started=false,engineGain=null,engineOsc=null;
+function noiseBuffer(){const len=ac.sampleRate*2,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=Math.random()*2-1;return buf;}
+function initAudio(){ac=new (window.AudioContext||window.webkitAudioContext)();const comp=ac.createDynamicsCompressor();comp.threshold.value=-16;comp.ratio.value=4;comp.connect(ac.destination);master=ac.createGain();master.gain.value=.86;master.connect(comp);const t=ac.currentTime;engineOsc=ac.createOscillator();engineOsc.type='sawtooth';engineOsc.frequency.value=82;const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=900;engineGain=ac.createGain();engineGain.gain.value=.15;engineOsc.connect(lp);lp.connect(engineGain);engineGain.connect(master);engineOsc.start(t);const n=ac.createBufferSource();n.buffer=noiseBuffer();n.loop=true;const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=1400;bp.Q.value=.8;const ng=ac.createGain();ng.gain.value=.08;n.connect(bp);bp.connect(ng);ng.connect(master);n.start(t);}
+function drawBlade(cx,cy,r,a,col){g.save();g.translate(cx,cy);g.rotate(a);g.fillStyle=col;for(let i=0;i<16;i++){g.rotate(Math.PI*2/16);g.beginPath();g.moveTo(0,0);g.quadraticCurveTo(r*.55,-r*.08,r,-r*.02);g.quadraticCurveTo(r*.58,r*.11,0,0);g.fill();}g.restore();}
+function step(dt){elapsed+=dt;spin+=dt*(8+14*throttle);for(const p of air){p.x+=dt*(.12+.45*throttle)*(1+p.z*.6);p.y+=Math.sin(elapsed*3+p.x*18+p.z*4)*dt*.025;if(p.x>.98){p.x=-.08;p.y=.36+Math.random()*.28;p.heat=0;p.z=Math.random();}if(p.x>.48&&p.x<.72)p.heat=Math.min(1,p.heat+dt*1.7*throttle);else p.heat*=.99;}if(engineGain)engineGain.gain.value=.09+.18*throttle;if(engineOsc)engineOsc.frequency.value=70+85*throttle+Math.sin(elapsed*5)*3;}
+function draw(){
+  const bg=g.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#07101d');bg.addColorStop(1,'#040508');g.fillStyle=bg;g.fillRect(0,0,W,H);
+  const x0=W*.08,x1=W*.92,cy=H*.52,R=H*.18;
+  g.strokeStyle='rgba(180,205,230,.55)';g.lineWidth=3;g.beginPath();g.moveTo(x0,cy-R*.95);g.bezierCurveTo(W*.28,cy-R*1.25,W*.65,cy-R*.82,x1,cy-R*.5);g.lineTo(x1,cy+R*.5);g.bezierCurveTo(W*.65,cy+R*.82,W*.28,cy+R*1.25,x0,cy+R*.95);g.closePath();g.stroke();
+  g.fillStyle='rgba(40,52,68,.38)';g.fill();
+  g.globalCompositeOperation='lighter';
+  for(const p of air){const x=x0+p.x*(x1-x0),y=cy+(p.y-.5)*H*.42;const hot=p.heat;g.fillStyle=hot>.1?'rgba(255,'+(150+hot*80|0)+',40,'+(.25+hot*.45)+')':'rgba(130,210,255,.32)';g.beginPath();g.arc(x,y,1+p.z*2.2+hot*2,0,7);g.fill();}
+  const plume=g.createLinearGradient(W*.75,cy,W,cy);plume.addColorStop(0,'rgba(255,130,40,.28)');plume.addColorStop(.55,mode==='afterburner'?'rgba(90,170,255,.38)':'rgba(255,210,120,.1)');plume.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=plume;g.beginPath();g.moveTo(W*.74,cy-R*.4);g.lineTo(W,cy-R*(mode==='afterburner'?1.2:.55));g.lineTo(W,cy+R*(mode==='afterburner'?1.2:.55));g.lineTo(W*.74,cy+R*.4);g.closePath();g.fill();
+  g.globalCompositeOperation='source-over';
+  drawBlade(W*.18,cy,R*.78,spin,'rgba(175,205,230,.75)');
+  for(let i=0;i<5;i++){const x=W*(.33+i*.055);drawBlade(x,cy,R*(.62-i*.05),-spin*(1.25+i*.1),'rgba(120,145,165,.55)');}
+  drawBlade(W*.72,cy,R*.5,spin*1.4,'rgba(220,150,80,.65)');
+  g.strokeStyle='rgba(255,180,70,.7)';g.lineWidth=2;g.strokeRect(W*.49,cy-R*.55,W*.19,R*1.1);
+  if(labels){const tags=[['FAN',.18],['COMPRESSOR',.42],['COMBUSTION',.58],['TURBINE',.72],['THRUST',.86]];g.font='600 '+Math.max(11,W*.011)+'px Inter,sans-serif';for(const t of tags){g.fillStyle=t[0]==='COMBUSTION'?'rgba(255,190,90,.9)':'rgba(180,215,240,.84)';g.fillText(t[0],W*t[1]-30,cy-R*1.45);}g.fillStyle='rgba(237,243,255,.9)';g.font='600 '+Math.max(15,W*.018)+'px Inter,sans-serif';g.fillText('JET ENGINE CUTAWAY',32,48);g.fillStyle='rgba(170,196,220,.82)';g.font='500 '+Math.max(12,W*.012)+'px Inter,sans-serif';g.fillText('fan -> compressor -> burn -> turbine -> exhaust',32,76);g.fillText('throttle '+throttle.toFixed(1)+'x | mode '+mode+' | particles '+air.length,32,H-34);}
+}
+let last=performance.now();function loop(now){requestAnimationFrame(loop);let dt=(now-last)/1000;last=now;if(dt>.05)dt=.05;step(dt);draw();}
+function start(){if(started)return;started=true;try{initAudio();if(ac&&ac.state==='suspended')ac.resume();}catch(e){}document.getElementById('boot').classList.add('gone');const hud=document.getElementById('hud');hud.classList.remove('ghost');setTimeout(()=>hud.classList.add('ghost'),4200);}
+addEventListener('pointerdown',start);addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='h')document.getElementById('hud').classList.toggle('ghost');if(k==='t')throttle=throttle>1.6?.65:2;if(k==='1')mode='cutaway';if(k==='2')mode='afterburner';if(k==='3')mode='airflow';});
+window.__start=start;if(PARAMS.get('hud')==='0')document.getElementById('hud').style.display='none';if(PARAMS.get('autostart')==='1')setTimeout(start,150);requestAnimationFrame(loop);window.__READY__=true;
+</script>
+</body>
+</html>

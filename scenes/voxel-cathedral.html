@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Voxel Cathedral</title>
+<!-- ============================================================
+  VOXEL CATHEDRAL — a cathedral assembling itself stone by stone.
+  ~3k instanced voxels fly in along seeded arcs in batched reveals:
+  foundation → columns → arches → walls & towers → roof → rose
+  window → spires. God-ray shafts bloom once the roof closes; the
+  finished cathedral holds as a slow-orbit hero shot.
+
+  Params: ?cam=orbit|nave|rose  ?mood=dawn|candlelight|moonlit
+          ?buildspeed=1  ?seed=N  ?labels=0  ?hud=0  ?brand=TEXT
+          ?autostart=1   ?fixedstep=1 (offline render via __tick)
+   ============================================================ -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#e8ecff; --dim:#8a93b8; --gold:#ffc46b; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#070811}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(16,16,34,.42), rgba(4,5,12,.8) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(34px,6.6vw,88px);letter-spacing:.28em;text-indent:.28em;
+    background:linear-gradient(180deg,#fff 18%,#ffc46b 58%,#9a6a26);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(255,196,107,.22));
+  }
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:var(--dim);letter-spacing:.12em}
+  #boot .start{margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:var(--gold);animation:pulse 2.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5a6184;white-space:nowrap}
+  #keys span{color:var(--dim)}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center, transparent 52%, rgba(0,0,8,.6) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div id="keys"><span>C</span>&nbsp;camera&nbsp;&nbsp;·&nbsp;&nbsp;<span>M</span>&nbsp;mood&nbsp;&nbsp;·&nbsp;&nbsp;<span>H</span>&nbsp;hide</div>
+</div>
+<div id="boot">
+  <h1>VOXEL&nbsp;CATHEDRAL</h1>
+  <div class="sub">a cathedral raised stone by stone — wait for the rose window</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+if(typeof THREE==='undefined'){
+  document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+}
+</script>
+<script>
+/* ---------- harness contract ---------- */
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';   // offline frame-by-frame rendering via window.__tick(dt)
+(function(){
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+</script>
+<script>
+function showFatal(title, msgHtml){
+  window.__FATAL__=title;
+  const boot=document.getElementById('boot'); if(boot) boot.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;'+
+    'align-items:center;justify-content:center;gap:18px;text-align:center;padding:32px;'+
+    'background:#070811;color:#e8ecff;font-family:Inter,sans-serif';
+  d.innerHTML='<div style="font-family:\'Cormorant Garamond\',serif;font-weight:600;'+
+    'font-size:30px;letter-spacing:.22em;color:#ffc46b">VOXEL CATHEDRAL</div>'+
+    '<div style="font-size:13px;letter-spacing:.22em;color:#8a93b8">'+title+'</div>'+
+    '<div style="max-width:540px;line-height:1.9;font-size:13px;color:#aab2d4">'+msgHtml+'</div>';
+  document.body.appendChild(d);
+}
+function webglOK(){
+  try{ const c=document.createElement('canvas');
+    return !!(window.WebGLRenderingContext &&
+      (c.getContext('webgl2')||c.getContext('webgl')||c.getContext('experimental-webgl')));
+  }catch(e){ return false; }
+}
+if(typeof THREE==='undefined'){
+  showFatal('THE 3D ENGINE DID NOT LOAD',
+    'Keep this file inside its folder so <b style="color:#e8ecff">../vendor/three.r128.min.js</b> resolves, '+
+    'or restore the connection for the CDN fallback.');
+}else if(!webglOK()){
+  showFatal('THIS WINDOW HAS NO GPU ACCESS (WEBGL)',
+    'Open the file directly in desktop Chrome with hardware acceleration enabled (chrome://gpu).');
+}else{
+  try{ main(); }
+  catch(e){ showFatal('THE SCENE FAILED TO BUILD', String(e&&e.message||e)); }
+}
+
+function main(){
+
+/* ============================================================
+   PARAMS / TIMELINE
+   ============================================================ */
+const BS=Math.min(4,Math.max(0.25,parseFloat(PARAMS.get('buildspeed'))||1));
+const BUILD_T=64/BS;                  // seconds from first to last stone
+const PRE=BUILD_T*0.05;               // pre-roll: frame 1 is mid-foundation
+const PH=[0,.085,.175,.26,.54,.68,.80,1.0];   // 7 batch boundaries (fractions of BUILD_T)
+const PHASE_NAMES=['I · THE FOUNDATION','II · THE COLUMNS','III · THE ARCHES',
+  'IV · WALLS & TOWERS','V · CLOSING THE ROOF','VI · THE ROSE WINDOW','VII · THE SPIRES'];
+const MOODS={
+  dawn:{
+    skyTop:'#1c2a52',skyMid:'#6e6694',skyHor:'#f0a76e',fog:0xc09a80,fogD:0.0026,
+    sun:0xffd9a8,sunI:1.25,hemiSky:0x8fa6d8,hemiGnd:0x564838,hemiI:0.55,
+    ray:0xffd9a0,rayA:0.55,inner:0xffc080,innerI:0.35,stars:0.22,ground:0x8a7e6e,
+    sunSprite:'dawn',dust:'rgba(232,212,178,',clear:0x44384a
+  },
+  candlelight:{
+    skyTop:'#05080f',skyMid:'#0e1626',skyHor:'#2c2438',fog:0x0a0d18,fogD:0.0030,
+    sun:0x4a5a86,sunI:0.30,hemiSky:0x2c3858,hemiGnd:0x120d14,hemiI:0.38,
+    ray:0xffc080,rayA:0.34,inner:0xffb45e,innerI:1.55,stars:1.0,ground:0x32303a,
+    sunSprite:'none',dust:'rgba(255,196,128,',clear:0x0a0d18
+  },
+  moonlit:{
+    skyTop:'#0a1230',skyMid:'#243458',skyHor:'#4a5a84',fog:0x18203a,fogD:0.0028,
+    sun:0xbcd2ff,sunI:0.95,hemiSky:0x4a5c8e,hemiGnd:0x161a26,hemiI:0.45,
+    ray:0xbcd2ff,rayA:0.45,inner:0x6e86c0,innerI:0.42,stars:0.9,ground:0x4a5468,
+    sunSprite:'moon',dust:'rgba(188,210,255,',clear:0x18203a
+  }
+};
+const GLASS={ // luminous voxel palettes per mood: [windows, roseRings(4), roseCenter, belfry, finial]
+  dawn:       {win:['#7ec8ff','#ffd27a','#ff8a66','#9fd8a8'],rose:['#ffd27a','#ff7e5a','#7ec8ff','#b08cff'],roseC:'#fff2c8',belfry:'#ffe9b0',finial:'#ffd86e'},
+  candlelight:{win:['#ffb35e','#ff7e4a','#ffd98a','#ff9e6e'],rose:['#ffca6e','#ff9a4a','#ff6e52','#ffe1a0'],roseC:'#fff0c0',belfry:'#ffc97a',finial:'#ffcf66'},
+  moonlit:    {win:['#8fb4ff','#a8d8ff','#7e8fff','#bcd2ff'],rose:['#9fc2ff','#7e9fff','#b9e2ff','#caa8ff'],roseC:'#e6f2ff',belfry:'#cfe2ff',finial:'#dce8ff'}
+};
+let mood=(PARAMS.get('mood')||'dawn').toLowerCase();
+if(!MOODS[mood]) mood='dawn';
+let camMode=(PARAMS.get('cam')||'orbit').toLowerCase();
+if(!['orbit','nave','rose'].includes(camMode)) camMode='orbit';
+const CAM_FOV={orbit:50,nave:58,rose:46};
+const labelsOn=PARAMS.get('labels')!=='0';
+const brandText=PARAMS.get('brand')||'';
+function rr(a,b){ return a+Math.random()*(b-a); }
+function smooth(a,b,x){ x=Math.max(0,Math.min(1,(x-a)/(b-a))); return x*x*(3-2*x); }
+
+/* ============================================================
+   AUDIO — bell tones + choir pad building with construction,
+   stone-clack percussion on landings. All synthesized in start().
+   ============================================================ */
+let ac=null,master=null,padBus=null,bellBus=null,percBus=null,started=false;
+let whiteBuf=null,brownBuf=null,susVoice=null;
+const PADN=[73.42,110,146.83,196.00,220.00,246.94,293.66];     // D2 A2 D3 G3(sus) A3 B3 D4
+const BELLN=[293.66,329.63,369.99,392.00,440.00,493.88,587.33];// D4 E4 F#4 G4 A4 B4 D5
+function noiseBuffer(brown){
+  const len=Math.floor(ac.sampleRate*2.2), buf=ac.createBuffer(1,len,ac.sampleRate);
+  const d=buf.getChannelData(0); let lastV=0;
+  for(let i=0;i<len;i++){
+    const w=Math.random()*2-1;
+    if(brown){ lastV=(lastV+0.02*w)/1.02; d[i]=lastV*3.5; } else d[i]=w;
+  }
+  return buf;
+}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-16; comp.ratio.value=4; comp.attack.value=0.005; comp.release.value=0.28;
+  comp.connect(ac.destination);
+  master=ac.createGain(); master.gain.value=0.9; master.connect(comp);
+  padBus=ac.createGain();  padBus.gain.value=0.5;  padBus.connect(master);
+  bellBus=ac.createGain(); bellBus.gain.value=0.55; bellBus.connect(master);
+  percBus=ac.createGain(); percBus.gain.value=0.7; percBus.connect(master);
+  whiteBuf=noiseBuffer(false); brownBuf=noiseBuffer(true);
+  // gentle wind floor so the mix is never dead silent
+  const w=ac.createBufferSource(); w.buffer=brownBuf; w.loop=true;
+  const wf=ac.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value=220;
+  const wg=ac.createGain(); wg.gain.value=0.05;
+  w.connect(wf); wf.connect(wg); wg.connect(master); w.start();
+}
+function padVoice(freq,tag){
+  const t=ac.currentTime;
+  const g=ac.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.setTargetAtTime(0.115,t,1.5);
+  const f=ac.createBiquadFilter(); f.type='lowpass'; f.frequency.value=Math.min(1900,freq*5.5); f.Q.value=0.4;
+  f.connect(g); g.connect(padBus);
+  const oscs=[];
+  [[-8,'sawtooth',1],[8,'sawtooth',1],[0,'sine',0.6]].forEach(p=>{
+    const o=ac.createOscillator(); o.type=p[1]; o.frequency.value=freq; o.detune.value=p[0];
+    const og=ac.createGain(); og.gain.value=p[2]*0.33;
+    o.connect(og); og.connect(f); o.start(t); oscs.push(o);
+  });
+  const lfo=ac.createOscillator(); lfo.frequency.value=0.12+Math.random()*0.1;
+  const lg=ac.createGain(); lg.gain.value=6;
+  lfo.connect(lg); oscs.forEach(o=>lg.connect(o.detune)); lfo.start(t);
+  const v={oscs,g,f,tag};
+  if(tag==='sus') susVoice=v;
+  return v;
+}
+function bell(freq,vel,delay,dur){
+  if(!ac) return;
+  const t=ac.currentTime+(delay||0);
+  const parts=[[0.5,.35],[1,1],[1.2,.6],[1.5,.45],[2.0,.5],[2.67,.25],[3.01,.15]];
+  parts.forEach((p,i)=>{
+    const o=ac.createOscillator(); o.type='sine'; o.frequency.value=freq*p[0];
+    const g=ac.createGain(); const d=dur*Math.pow(0.78,i)+0.5;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(p[1]*vel*0.16,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+d);
+    o.connect(g); g.connect(bellBus); o.start(t); o.stop(t+d+0.1);
+  });
+  const n=ac.createBufferSource(); n.buffer=whiteBuf;
+  const bp=ac.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=Math.min(9000,freq*3.2); bp.Q.value=1.4;
+  const ng=ac.createGain();
+  ng.gain.setValueAtTime(0.0001,t);
+  ng.gain.linearRampToValueAtTime(0.05*vel,t+0.006);
+  ng.gain.exponentialRampToValueAtTime(0.0001,t+0.06);
+  n.connect(bp); bp.connect(ng); ng.connect(bellBus); n.start(t); n.stop(t+0.1);
+}
+function clack(intensity){ // stone landing — rate-limited by caller
+  if(!ac) return;
+  const t=ac.currentTime;
+  const n=ac.createBufferSource(); n.buffer=whiteBuf;
+  n.playbackRate.value=0.8+Math.random()*0.5;
+  const bp=ac.createBiquadFilter(); bp.type='bandpass';
+  bp.frequency.value=1300+Math.random()*1700; bp.Q.value=1.1;
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.linearRampToValueAtTime(0.06+intensity*0.10,t+0.004);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.05+Math.random()*0.03);
+  const pan=ac.createStereoPanner?ac.createStereoPanner():null;
+  if(pan){ pan.pan.value=(Math.random()*2-1)*0.7; n.connect(bp); bp.connect(g); g.connect(pan); pan.connect(percBus); }
+  else   { n.connect(bp); bp.connect(g); g.connect(percBus); }
+  n.start(t); n.stop(t+0.12);
+  const o=ac.createOscillator(); o.type='sine';
+  o.frequency.setValueAtTime(150+Math.random()*60,t);
+  o.frequency.exponentialRampToValueAtTime(62,t+0.09);
+  const og=ac.createGain();
+  og.gain.setValueAtTime(0.0001,t);
+  og.gain.linearRampToValueAtTime(0.10*(0.5+intensity*0.5),t+0.006);
+  og.gain.exponentialRampToValueAtTime(0.0001,t+0.1);
+  o.connect(og); og.connect(percBus); o.start(t); o.stop(t+0.12);
+}
+function onPhase(p,withBell){ // a new construction batch begins → add a note layer
+  if(!ac) return;
+  padVoice(PADN[p], p===3?'sus':'');
+  if(withBell) bell(BELLN[p],0.5+p*0.05,0,3.6+p*0.4);
+}
+function resolveChord(){ // the spire caps: sus4 → major, full peal
+  if(!ac) return;
+  const t=ac.currentTime;
+  if(susVoice) susVoice.oscs.forEach(o=>{ o.frequency.setTargetAtTime(185.00,t,0.5); }); // G3→F#3
+  padVoice(293.66); padVoice(369.99);
+  padBus.gain.setTargetAtTime(0.58,t,1.2);
+  bell(587.33,0.8,0.0,7); bell(440.00,0.75,0.42,7);
+  bell(369.99,0.75,0.86,7); bell(293.66,0.85,1.32,9); bell(146.83,0.7,1.36,9);
+}
+
+/* ============================================================
+   SCENE / RENDERER
+   ============================================================ */
+const M0=MOODS[mood];
+const scene=new THREE.Scene();
+scene.fog=new THREE.FogExp2(M0.fog,M0.fogD);
+const camera=new THREE.PerspectiveCamera(CAM_FOV[camMode],innerWidth/innerHeight,0.1,1400);
+camera.position.set(30,16,52);
+scene.add(camera);
+
+const renderer=(function(){
+  const attempts=[
+    {antialias:true,  powerPreference:'high-performance'},
+    {antialias:false, powerPreference:'high-performance', failIfMajorPerformanceCaveat:false},
+    {antialias:false, failIfMajorPerformanceCaveat:false}
+  ];
+  for(const o of attempts){ try{ return new THREE.WebGLRenderer(Object.assign({preserveDrawingBuffer:FIXED},o)); }catch(e){} }
+  return null;
+})();
+if(!renderer){
+  showFatal('WEBGL CONTEXT COULD NOT BE CREATED',
+    'Enable hardware acceleration (chrome://gpu), or record through the project harness '+
+    'which enables a software GPU.');
+  return;
+}
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(M0.clear);
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.12;
+renderer.outputEncoding=THREE.sRGBEncoding;
+document.body.appendChild(renderer.domElement);
+
+/* lights (Lambert voxels need them) */
+const hemi=new THREE.HemisphereLight(M0.hemiSky,M0.hemiGnd,M0.hemiI); scene.add(hemi);
+const SUN_POS=new THREE.Vector3(46,44,34);
+const sun=new THREE.DirectionalLight(M0.sun,M0.sunI); sun.position.copy(SUN_POS); scene.add(sun);
+const inner=new THREE.PointLight(M0.inner,M0.innerI,46,2); inner.position.set(0,6,-2); scene.add(inner);
+
+/* ---------- procedural textures ---------- */
+function softTex(inner,mid,sz){
+  const c=document.createElement('canvas'); c.width=c.height=sz||64;
+  const g=c.getContext('2d'), h=(sz||64)/2;
+  const grd=g.createRadialGradient(h,h,0,h,h,h);
+  grd.addColorStop(0,inner); grd.addColorStop(0.45,mid); grd.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=grd; g.fillRect(0,0,h*2,h*2);
+  return new THREE.CanvasTexture(c);
+}
+const starTex=softTex('rgba(255,255,255,0.95)','rgba(255,255,255,0.3)');
+const moteTex=softTex('rgba(255,250,235,0.9)','rgba(255,244,214,0.3)');
+const dustTex=softTex('rgba(255,255,255,0.55)','rgba(255,255,255,0.16)');
+function skyTexture(){
+  const m=MOODS[mood];
+  const c=document.createElement('canvas'); c.width=64; c.height=512;
+  const g=c.getContext('2d');
+  const grd=g.createLinearGradient(0,0,0,512);
+  grd.addColorStop(0,m.skyTop); grd.addColorStop(0.52,m.skyMid);
+  grd.addColorStop(0.80,m.skyHor); grd.addColorStop(1,m.skyMid);
+  g.fillStyle=grd; g.fillRect(0,0,64,512);
+  const t=new THREE.CanvasTexture(c); return t;
+}
+const sky=new THREE.Mesh(new THREE.SphereGeometry(520,24,16),
+  new THREE.MeshBasicMaterial({map:skyTexture(),side:THREE.BackSide,fog:false,depthWrite:false}));
+scene.add(sky);
+
+/* stars (sprite-mapped Points — bare points render as squares) */
+const starMat=(function(){
+  const n=700,pos=new Float32Array(n*3);
+  for(let i=0;i<n;i++){
+    const th=Math.random()*Math.PI*2, ph=Math.acos(Math.random()*0.92);
+    const r=430+Math.random()*40;
+    pos[i*3]=r*Math.sin(ph)*Math.cos(th); pos[i*3+1]=r*Math.cos(ph)+6; pos[i*3+2]=r*Math.sin(ph)*Math.sin(th);
+  }
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  const m=new THREE.PointsMaterial({color:0xdfe8ff,size:3.2,map:starTex,transparent:true,
+    opacity:M0.stars,depthWrite:false,fog:false});
+  const p=new THREE.Points(g,m); p.frustumCulled=false; scene.add(p);
+  return m;
+})();
+
+/* sun / moon sprite */
+function sunSpriteTex(kind){
+  const c=document.createElement('canvas'); c.width=c.height=256;
+  const g=c.getContext('2d');
+  if(kind==='dawn'){
+    let grd=g.createRadialGradient(128,128,0,128,128,128);
+    grd.addColorStop(0,'rgba(255,236,200,1)'); grd.addColorStop(0.18,'rgba(255,202,130,0.85)');
+    grd.addColorStop(0.5,'rgba(255,150,90,0.3)'); grd.addColorStop(1,'rgba(255,120,70,0)');
+    g.fillStyle=grd; g.fillRect(0,0,256,256);
+  }else if(kind==='moon'){
+    let grd=g.createRadialGradient(128,128,0,128,128,128);
+    grd.addColorStop(0,'rgba(235,242,255,0.5)'); grd.addColorStop(0.22,'rgba(200,216,255,0.18)');
+    grd.addColorStop(1,'rgba(180,200,255,0)');
+    g.fillStyle=grd; g.fillRect(0,0,256,256);
+    g.fillStyle='rgba(238,244,255,0.98)';
+    g.beginPath(); g.arc(128,128,34,0,Math.PI*2); g.fill();
+    g.fillStyle='rgba(196,210,238,0.5)';
+    g.beginPath(); g.arc(118,120,9,0,Math.PI*2); g.fill();
+    g.beginPath(); g.arc(140,140,6,0,Math.PI*2); g.fill();
+  }
+  return new THREE.CanvasTexture(c);
+}
+const sunSprite=new THREE.Sprite(new THREE.SpriteMaterial({map:sunSpriteTex(M0.sunSprite),
+  transparent:true,opacity:1,depthWrite:false,fog:false,blending:THREE.AdditiveBlending}));
+sunSprite.position.copy(SUN_POS).normalize().multiplyScalar(440); sunSprite.position.y+=10;
+sunSprite.scale.set(170,170,1); scene.add(sunSprite);
+
+/* ground plaza */
+const ground=(function(){
+  const c=document.createElement('canvas'); c.width=c.height=256;
+  const g=c.getContext('2d');
+  g.fillStyle='#8a8276'; g.fillRect(0,0,256,256);
+  g.strokeStyle='rgba(40,36,30,0.55)'; g.lineWidth=3;
+  for(let i=0;i<=4;i++){ g.beginPath(); g.moveTo(i*64,0); g.lineTo(i*64,256); g.stroke();
+    g.beginPath(); g.moveTo(0,i*64); g.lineTo(256,i*64); g.stroke(); }
+  for(let i=0;i<1400;i++){ g.fillStyle=Math.random()<0.5?'rgba(60,54,46,0.18)':'rgba(220,212,196,0.14)';
+    g.fillRect(Math.random()*256,Math.random()*256,2+Math.random()*4,1+Math.random()*3); }
+  const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(70,70);
+  const mesh=new THREE.Mesh(new THREE.CircleGeometry(460,48),
+    new THREE.MeshLambertMaterial({map:t,color:M0.ground}));
+  mesh.rotation.x=-Math.PI/2; mesh.position.y=-0.02; scene.add(mesh);
+  return mesh;
+})();
+
+/* ============================================================
+   CATHEDRAL GENERATION — voxel plan into a cell map
+   batches: 0 foundation 1 columns 2 arches 3 walls&towers 4 roof 5 rose 6 spires
+   ============================================================ */
+const cells=new Map();
+const CK=(x,y,z)=>x+'|'+y+'|'+z;
+function setCell(x,y,z,c,batch,key,lum,role,ri){
+  cells.set(CK(x,y,z),{x,y,z,c,batch,key,lum:lum||0,role:role||'',ri:ri||0});
+}
+function delCell(x,y,z){ cells.delete(CK(x,y,z)); }
+function colHSL(h,s,l){ return new THREE.Color().setHSL(((h%360)+360)%360/360,Math.max(0,Math.min(1,s)),Math.max(0,Math.min(1,l))); }
+function stoneC(l,hueShift){ return colHSL(38+(hueShift||0)+rr(-4,4),0.16+rr(-0.03,0.03),l+rr(-0.04,0.04)); }
+const slateC=()=>colHSL(216+rr(-6,6),0.16+rr(-0.04,0.04),0.36+rr(-0.05,0.05));
+
+/* --- 0 · foundation: plinth ring, checker floor, tower pads, steps --- */
+function fkey(x,z){ return (10-z)*1.0+Math.abs(x)*0.18; } // sweep front→back
+for(let x=-9;x<=9;x++) for(let z=-16;z<=13;z++){
+  const edge=(x===-9||x===9||z===-16||z===13);
+  if(edge) setCell(x,0,z,stoneC(0.42),0,fkey(x,z));
+}
+for(let x=-6;x<=6;x++) for(let z=-13;z<=9;z++)
+  setCell(x,0,z,((x+z)&1)?stoneC(0.66):stoneC(0.5,-8),0,fkey(x,z));
+for(const sx of[-1,1]) for(let x=5;x<=11;x++) for(let z=7;z<=13;z++)
+  setCell(sx*x,0,z,stoneC(0.46),0,fkey(sx*x,z));
+for(let x=-3;x<=3;x++) for(let z=11;z<=12;z++)
+  setCell(x,0,z,stoneC(0.6),0,fkey(x,z));
+
+/* --- 1 · columns (two arcades) + capitals --- */
+const COLZ=[-11,-7,-3,1,5];
+COLZ.forEach((z,zi)=>{ for(const sx of[-1,1]){
+  for(let y=1;y<=8;y++) setCell(sx*3,y,z,stoneC(0.62),1,y*3+zi*1.1+(sx>0?0.4:0));
+  setCell(sx*3,9,z,stoneC(0.55,8),1,9*3+zi*1.1);
+}});
+
+/* --- 2 · arcade arches + vault ribs --- */
+COLZ.slice(0,-1).forEach((z,zi)=>{ for(const sx of[-1,1]){
+  setCell(sx*3,10,z+1,stoneC(0.6),2,zi*3+0);
+  setCell(sx*3,11,z+2,stoneC(0.6),2,zi*3+1);
+  setCell(sx*3,10,z+3,stoneC(0.6),2,zi*3+2);
+}});
+COLZ.forEach((z,zi)=>{
+  let prevY=10;
+  for(let x=-3;x<=3;x++){
+    const y=Math.round(10+(1-(x*x)/9)*3);
+    const lo=Math.min(prevY,y),hi=Math.max(prevY,y);
+    for(let yy=lo;yy<=hi;yy++) setCell(x,yy,z,stoneC(0.58),2,yy+zi*2.2+8);
+    prevY=y;
+  }
+});
+
+/* --- 3 · walls & towers (+buttresses, window glass) --- */
+const wkey=(y,extra)=>y*6+(extra||0)+rr(0,1.6);
+const glassPick=[]; // luminous cells get recolored on mood change
+const sunWindows=[]; // +X side window centers → god-ray beams
+const WINZ=[-11,-7,-3,1,5];
+for(const sx of[-1,1]){
+  for(let z=-13;z<=9;z++) for(let y=1;y<=11;y++) setCell(sx*7,y,z,stoneC(0.6),3,wkey(y));
+  WINZ.forEach(zc=>{
+    for(let z=zc-1;z<=zc+1;z++) for(let y=4;y<=8;y++) delCell(sx*7,y,z);
+    delCell(sx*7,9,zc);
+    for(let z=zc-1;z<=zc+1;z++) for(let y=4;y<=8;y++)
+      setCell(sx*7,y,z,null,3,wkey(y,3.5),1,'win',(zc+13+y)%4);
+    setCell(sx*7,9,zc,null,3,wkey(9,3.5),1,'win',(zc+13)%4);
+    if(sx>0) sunWindows.push({y:6.5,z:zc});
+  });
+}
+/* apse wall (z=-14) with lancets + gable */
+for(let x=-7;x<=7;x++) for(let y=1;y<=11;y++) setCell(x,y,-14,stoneC(0.6),3,wkey(y));
+[[0,3],[ -4,1],[4,1]].forEach(w=>{
+  const cx=w[0],hw=(w[1]-1)/2;
+  for(let x=cx-hw;x<=cx+hw;x++) for(let y=w[1]===3?4:5;y<=8;y++){ delCell(x,y,-14);
+    setCell(x,y,-14,null,3,wkey(y,3.5),1,'win',(x+y+7)%4); }
+  if(w[1]===3){ delCell(cx,9,-14); setCell(cx,9,-14,null,3,wkey(9,3.5),1,'win',(cx+7)%4); }
+});
+for(let y=12;y<=15;y++){ const hw=[5,3,1,0][y-12];
+  for(let x=-hw;x<=hw;x++) setCell(x,y,-14,stoneC(0.62),3,wkey(y));
+}
+/* facade (z=10): portal + gable; the rose disc is carved now, filled in batch 5 */
+for(let x=-6;x<=6;x++) for(let y=1;y<=11;y++) setCell(x,y,10,stoneC(0.62),3,wkey(y));
+for(let y=12;y<=15;y++){ const hw=[4,3,1,0][y-12];
+  for(let x=-hw;x<=hw;x++) setCell(x,y,10,stoneC(0.62),3,wkey(y));
+}
+for(let x=-2;x<=2;x++) for(let y=1;y<=4;y++) delCell(x,y,10);
+for(let x=-1;x<=1;x++) delCell(x,5,10);
+delCell(0,6,10);
+const ROSE_Y=9.5,ROSE_R=3.6;
+const roseCells=[];
+for(let x=-4;x<=4;x++) for(let y=6;y<=13;y++){
+  const d=Math.hypot(x,y-ROSE_Y);
+  if(d<=ROSE_R&&cells.has(CK(x,y,10))){ delCell(x,y,10); roseCells.push({x,y,d}); }
+  else if(d<=4.5&&cells.has(CK(x,y,10))) setCell(x,y,10,stoneC(0.5,10),3,wkey(y)); // trim ring
+}
+/* buttresses */
+[-13,-9,-5,-1,3,7].forEach((z,i)=>{ for(const sx of[-1,1])
+  for(let y=1;y<=8;y++) setCell(sx*8,y,z,stoneC(0.54),3,wkey(y,1));
+});
+/* towers: hollow 5×5 shells with belfry openings, cornice, corner pinnacles */
+for(const sx of[-1,1]){
+  for(let y=1;y<=19;y++) for(let x=6;x<=10;x++) for(let z=8;z<=12;z++){
+    if(x>6&&x<10&&z>8&&z<12) continue;            // hollow
+    setCell(sx*x,y,z,stoneC(0.58),3,wkey(y,0.5));
+  }
+  for(let y=16;y<=18;y++){
+    [[6,10],[10,10]].forEach(p=>{ delCell(sx*p[0],y,p[1]);
+      setCell(sx*p[0],y,p[1],null,3,wkey(y,3.5),1,'belfry',0); });
+    [[8,8],[8,12]].forEach(p=>{ delCell(sx*p[0],y,p[1]);
+      setCell(sx*p[0],y,p[1],null,3,wkey(y,3.5),1,'belfry',0); });
+  }
+  for(let x=6;x<=10;x++) for(let z=8;z<=12;z++) setCell(sx*x,20,z,stoneC(0.44),3,wkey(20));
+}
+
+/* --- 4 · roof: stepped gable closing eaves→ridge, front→back --- */
+for(let x=-7;x<=7;x++){
+  const y=12+Math.round((7-Math.abs(x))*4/7);
+  for(let z=-14;z<=10;z++){
+    if(Math.abs(x)>=6&&z>=8) continue;            // tower territory
+    setCell(x,y,z,slateC(),4,(y-12)*5+(z+14)*0.32+rr(0,0.8));
+  }
+}
+
+/* --- 5 · rose window: a colour mandala spiralling in ring by ring --- */
+roseCells.forEach(rc=>{
+  const ring=Math.min(3,Math.floor(rc.d/(ROSE_R/3.6)));
+  const ang=(Math.atan2(rc.y-ROSE_Y,rc.x)+Math.PI)/(Math.PI*2);
+  const petal=Math.floor(ang*8)%2;
+  const ri=rc.d<0.8?-1:(ring+petal)%4;   // -1 = the golden heart
+  setCell(rc.x,rc.y,10,null,5,Math.floor(rc.d)*2.4+ang*2.0,1,ri<0?'roseC':'rose',Math.max(0,ri));
+});
+
+/* --- 6 · spires: pinnacles, twin spires, flèche, golden finials --- */
+const skey=(y,off)=>(y-15)*2.2+(off||0)+rr(0,0.7);
+for(const sx of[-1,1]){
+  [[6,8],[6,12],[10,8],[10,12]].forEach(p=>{ for(let y=21;y<=22;y++)
+    setCell(sx*p[0],y,p[1],stoneC(0.52),6,skey(y,0)); });
+  for(let y=21;y<=22;y++) for(let x=7;x<=9;x++) for(let z=9;z<=11;z++)
+    setCell(sx*x,y,z,slateC(),6,skey(y,1));
+  for(let y=23;y<=26;y++) setCell(sx*8,y,10,slateC(),6,skey(y,1));
+  setCell(sx*8,27,10,null,6,skey(27,2),1,'finial',0);
+}
+for(let y=16;y<=17;y++) for(let x=-1;x<=1;x++) for(let z=-3;z<=-1;z++)
+  setCell(x,y,z,slateC(),6,skey(y,0));
+for(let y=18;y<=23;y++) setCell(0,y,-2,slateC(),6,skey(y,0.5));
+[[0,24],[0,25],[0,26],[-1,25],[1,25]].forEach(p=>
+  setCell(p[0],p[1],-2,null,6,skey(p[1],3)+30,1,'finial',0)); // the cross caps it all
+
+/* ============================================================
+   INSTANCED MESHES + flight choreography (seeded arcs)
+   ============================================================ */
+const allCells=[...cells.values()];
+const batchTotal=[0,0,0,0,0,0,0], batchPlaced=[0,0,0,0,0,0,0];
+const byBatch=[[],[],[],[],[],[],[]];
+allCells.forEach(c=>{ byBatch[c.batch].push(c); batchTotal[c.batch]++; });
+byBatch.forEach((arr,b)=>{
+  arr.sort((a,c)=>a.key-c.key);
+  const t0=PH[b]*BUILD_T, span=(PH[b+1]-PH[b])*BUILD_T;
+  arr.forEach((c,i)=>{
+    c.t0=t0+(i/Math.max(1,arr.length-1))*span*0.9+Math.random()*span*0.035;
+    c.dur=rr(0.7,1.15);
+    const ty=c.y+0.5;
+    if(Math.random()<0.32){ // straight drop from the sky
+      c.s=[c.x+rr(-3,3), ty+rr(24,44), c.z+rr(-3,3)];
+      c.cp=[(c.x+c.s[0])/2+rr(-2,2),(ty+c.s[1])/2+rr(2,6),(c.z+c.s[2])/2+rr(-2,2)];
+    }else{ // swooping arc from a ring outside
+      const ang=Math.atan2(c.z+1.5,c.x)+rr(-0.9,0.9), rad=rr(26,52);
+      c.s=[Math.cos(ang)*rad, ty+rr(14,34), -1.5+Math.sin(ang)*rad];
+      const lat=rr(-6,6), nx=-Math.sin(ang), nz=Math.cos(ang);
+      c.cp=[(c.x+c.s[0])/2+nx*lat,(ty+c.s[1])/2+rr(5,11),(c.z+c.s[2])/2+nz*lat];
+    }
+    const ax=rr(-1,1),ay=rr(-1,1),az=rr(-1,1),len=Math.hypot(ax,ay,az)||1;
+    c.axis=[ax/len,ay/len,az/len];
+    c.ang=rr(2,5)*(Math.random()<0.5?-1:1);
+  });
+});
+const boxGeo=new THREE.BoxGeometry(0.96,0.96,0.96);
+const ZERO_M=new THREE.Matrix4().makeScale(0.0001,0.0001,0.0001);
+function makeSystem(list,material){
+  list.sort((a,b)=>a.t0-b.t0);
+  const n=list.length;
+  const s={n,head:0,tail:0,
+    t0:new Float32Array(n),dur:new Float32Array(n),
+    tx:new Float32Array(n),ty:new Float32Array(n),tz:new Float32Array(n),
+    sx:new Float32Array(n),sy:new Float32Array(n),sz:new Float32Array(n),
+    cx:new Float32Array(n),cy:new Float32Array(n),cz:new Float32Array(n),
+    ax:new Float32Array(n),ay:new Float32Array(n),az:new Float32Array(n),
+    ang:new Float32Array(n),batch:new Uint8Array(n),
+    arrived:new Uint8Array(n),done:new Uint8Array(n),
+    roles:list.map(c=>({role:c.role,ri:c.ri})),
+    mesh:new THREE.InstancedMesh(boxGeo,material,n)};
+  list.forEach((c,i)=>{
+    s.t0[i]=c.t0; s.dur[i]=c.dur;
+    s.tx[i]=c.x; s.ty[i]=c.y+0.5; s.tz[i]=c.z;
+    s.sx[i]=c.s[0]; s.sy[i]=c.s[1]; s.sz[i]=c.s[2];
+    s.cx[i]=c.cp[0]; s.cy[i]=c.cp[1]; s.cz[i]=c.cp[2];
+    s.ax[i]=c.axis[0]; s.ay[i]=c.axis[1]; s.az[i]=c.axis[2];
+    s.ang[i]=c.ang; s.batch[i]=c.batch;
+    s.mesh.setMatrixAt(i,ZERO_M);
+    s.mesh.setColorAt(i,c.lum?new THREE.Color('#ffffff'):c.c);
+  });
+  s.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  s.mesh.count=0; s.mesh.frustumCulled=false;
+  scene.add(s.mesh);
+  return s;
+}
+const stoneSys=makeSystem(allCells.filter(c=>!c.lum),
+  new THREE.MeshLambertMaterial({}));
+const lumSys=makeSystem(allCells.filter(c=>c.lum),
+  new THREE.MeshBasicMaterial({}));
+const TOTAL=stoneSys.n+lumSys.n;
+let placed=0;
+function applyLumColors(){
+  const G=GLASS[mood], col=new THREE.Color();
+  for(let i=0;i<lumSys.n;i++){
+    const r=lumSys.roles[i];
+    if(r.role==='win') col.set(G.win[r.ri%4]);
+    else if(r.role==='rose') col.set(G.rose[r.ri%4]);
+    else if(r.role==='roseC') col.set(G.roseC);
+    else if(r.role==='belfry') col.set(G.belfry);
+    else col.set(G.finial);
+    col.multiplyScalar(1.25);
+    lumSys.mesh.setColorAt(i,col);
+  }
+  lumSys.mesh.instanceColor.needsUpdate=true;
+}
+applyLumColors();
+
+const _P=new THREE.Vector3(),_Q=new THREE.Quaternion(),_S=new THREE.Vector3(),
+      _M=new THREE.Matrix4(),_AX=new THREE.Vector3(),_QI=new THREE.Quaternion();
+function updateSystem(s){
+  let landings=0;
+  while(s.tail<s.n&&s.t0[s.tail]<=elapsed) s.tail++;
+  s.mesh.count=s.tail;
+  let any=false;
+  for(let i=s.head;i<s.tail;i++){
+    if(s.done[i]) continue;
+    const k=(elapsed-s.t0[i])/s.dur[i];
+    any=true;
+    if(k>=1){
+      if(!s.arrived[i]){
+        s.arrived[i]=1; landings++; placed++; batchPlaced[s.batch[i]]++;
+        spawnDust(s.tx[i],s.ty[i],s.tz[i]);
+      }
+      const kk=(elapsed-s.t0[i]-s.dur[i])/0.34;
+      if(kk>=1){
+        s.done[i]=1;
+        _M.compose(_P.set(s.tx[i],s.ty[i],s.tz[i]),_QI,_S.set(1,1,1));
+        s.mesh.setMatrixAt(i,_M);
+        continue;
+      }
+      const sc=1+0.3*Math.sin(Math.min(1,kk)*Math.PI)*(1-kk*0.6);
+      _M.compose(_P.set(s.tx[i],s.ty[i],s.tz[i]),_QI,_S.set(sc,sc,sc));
+      s.mesh.setMatrixAt(i,_M);
+    }else{
+      const e=k*k*(3-2*k), inv=1-e;
+      _P.set(
+        inv*inv*s.sx[i]+2*inv*e*s.cx[i]+e*e*s.tx[i],
+        inv*inv*s.sy[i]+2*inv*e*s.cy[i]+e*e*s.ty[i],
+        inv*inv*s.sz[i]+2*inv*e*s.cz[i]+e*e*s.tz[i]);
+      _Q.setFromAxisAngle(_AX.set(s.ax[i],s.ay[i],s.az[i]),s.ang[i]*Math.pow(inv,1.2));
+      const sc=0.25+0.75*e;
+      _M.compose(_P,_Q,_S.set(sc,sc,sc));
+      s.mesh.setMatrixAt(i,_M);
+    }
+  }
+  while(s.head<s.tail&&s.done[s.head]) s.head++;
+  if(any) s.mesh.instanceMatrix.needsUpdate=true;
+  return landings;
+}
+
+/* ============================================================
+   GOD RAYS (merged additive billboard shafts) + motes + dust
+   ============================================================ */
+const BEAM_DIR=SUN_POS.clone().multiplyScalar(-1).normalize();
+const beamTex=(function(){
+  const c=document.createElement('canvas'); c.width=128; c.height=256;
+  const g=c.getContext('2d');
+  let v=g.createLinearGradient(0,0,0,256);
+  v.addColorStop(0,'rgba(255,255,255,0.7)'); v.addColorStop(0.55,'rgba(255,255,255,0.26)');
+  v.addColorStop(1,'rgba(255,255,255,0)');
+  g.fillStyle=v; g.fillRect(0,0,128,256);
+  g.globalCompositeOperation='destination-in';
+  let h=g.createLinearGradient(0,0,128,0);
+  h.addColorStop(0,'rgba(0,0,0,0)'); h.addColorStop(0.2,'rgba(0,0,0,1)');
+  h.addColorStop(0.8,'rgba(0,0,0,1)'); h.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=h; g.fillRect(0,0,128,256);
+  return new THREE.CanvasTexture(c);
+})();
+const beamMat=new THREE.MeshBasicMaterial({map:beamTex,color:M0.ray,transparent:true,
+  opacity:0,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,fog:false});
+(function(){
+  const pos=[],uv=[],idx=[]; let vi=0;
+  const up=new THREE.Vector3(0,1,0);
+  const ROSE_DIR=new THREE.Vector3(-0.16,-0.55,-0.82).normalize(); // pours down the nave
+  function beam(ox,oy,oz,w,dir){
+    const O=new THREE.Vector3(ox,oy,oz);
+    const L=(oy-0.4)/Math.abs(dir.y);
+    const E=O.clone().addScaledVector(dir,L);
+    const r1=new THREE.Vector3().crossVectors(dir,up).normalize();
+    const r2=new THREE.Vector3().crossVectors(dir,r1).normalize();
+    [r1,r2].forEach(r=>{
+      const a=O.clone().addScaledVector(r,-w/2), b=O.clone().addScaledVector(r,w/2),
+            c2=E.clone().addScaledVector(r,-w*0.7), d=E.clone().addScaledVector(r,w*0.7);
+      pos.push(a.x,a.y,a.z, b.x,b.y,b.z, c2.x,c2.y,c2.z, d.x,d.y,d.z);
+      uv.push(0,1, 1,1, 0,0, 1,0);
+      idx.push(vi,vi+2,vi+1, vi+1,vi+2,vi+3); vi+=4;
+    });
+  }
+  sunWindows.forEach(wd=>beam(6.4,wd.y,wd.z,2.6,BEAM_DIR));
+  beam(0,ROSE_Y,9.3,5.6,ROSE_DIR);
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(idx);
+  const m=new THREE.Mesh(g,beamMat); m.frustumCulled=false; m.renderOrder=5; scene.add(m);
+})();
+/* drifting dust motes inside the nave (visible once rays bloom) */
+const motes=(function(){
+  const n=240,pos=new Float32Array(n*3),base=new Float32Array(n*3),ph=new Float32Array(n);
+  for(let i=0;i<n;i++){
+    base[i*3]=rr(-5,5); base[i*3+1]=rr(1,12); base[i*3+2]=rr(-12,8); ph[i]=rr(0,Math.PI*2);
+    pos[i*3]=base[i*3]; pos[i*3+1]=base[i*3+1]; pos[i*3+2]=base[i*3+2];
+  }
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  const m=new THREE.PointsMaterial({color:M0.ray,size:0.34,map:moteTex,transparent:true,
+    opacity:0,blending:THREE.AdditiveBlending,depthWrite:false,sizeAttenuation:true});
+  const p=new THREE.Points(g,m); p.frustumCulled=false; scene.add(p);
+  return {pts:p,mat:m,pos,base,ph,n};
+})();
+/* landing dust puffs — pooled sprites */
+const dustPool=[];
+for(let i=0;i<16;i++){
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:dustTex,transparent:true,opacity:0,
+    depthWrite:false,color:0xd8cdb4}));
+  sp.visible=false; scene.add(sp); dustPool.push({sp,life:0});
+}
+function spawnDust(x,y,z){
+  if(Math.random()<0.6) return;
+  const d=dustPool.find(o=>o.life<=0); if(!d) return;
+  d.life=0.42; d.sp.visible=true; d.sp.position.set(x,y,z);
+}
+/* halo behind the rose once it forms */
+const roseGlow=new THREE.Sprite(new THREE.SpriteMaterial({map:softTex('rgba(255,255,255,0.7)','rgba(255,230,180,0.25)',128),
+  color:M0.ray,transparent:true,opacity:0,depthWrite:false,blending:THREE.AdditiveBlending}));
+roseGlow.position.set(0,ROSE_Y,10.9); roseGlow.scale.set(0.1,0.1,1); scene.add(roseGlow);
+
+/* ============================================================
+   IN-CANVAS OVERLAYS — game-style build HUD + optional brand
+   (DOM is not captured; everything on screen lives in the canvas)
+   ============================================================ */
+let hudSprite=null,hudCtx=null,hudTex=null,hudNext=-1,hudPhaseDrawn=-2;
+if(labelsOn){
+  const c=document.createElement('canvas'); c.width=768; c.height=232;
+  hudCtx=c.getContext('2d'); hudTex=new THREE.CanvasTexture(c);
+  hudSprite=new THREE.Sprite(new THREE.SpriteMaterial({map:hudTex,transparent:true,
+    opacity:0.96,depthWrite:false,depthTest:false,fog:false}));
+  hudSprite.renderOrder=999; camera.add(hudSprite);
+}
+function drawHUD(phase,prog){
+  const g=hudCtx; if(!g) return;
+  g.clearRect(0,0,768,232);
+  g.fillStyle='rgba(7,9,18,0.46)';
+  g.strokeStyle='rgba(255,196,107,0.30)'; g.lineWidth=2;
+  if(g.roundRect){ g.beginPath(); g.roundRect(6,6,756,220,16); g.fill(); g.stroke(); }
+  else { g.fillRect(6,6,756,220); g.strokeRect(6,6,756,220); }
+  const done=phase>=7;
+  g.textAlign='center';
+  g.font='600 47px "Cormorant Garamond", Georgia, serif';
+  g.shadowColor='rgba(255,196,107,0.5)'; g.shadowBlur=16;
+  g.fillStyle='rgba(255,222,168,0.98)';
+  g.fillText(done?'· CONSECRATED ·':PHASE_NAMES[Math.min(6,phase)],384,76,720);
+  g.shadowBlur=0;
+  // progress bar with batch dividers
+  const bx=64,bw=640,by=112,bh=18;
+  g.fillStyle='rgba(255,255,255,0.10)'; g.fillRect(bx,by,bw,bh);
+  const grd=g.createLinearGradient(bx,0,bx+bw,0);
+  grd.addColorStop(0,'#b07a2e'); grd.addColorStop(0.6,'#ffc46b'); grd.addColorStop(1,'#ffe6b0');
+  g.fillStyle=grd; g.fillRect(bx,by,bw*Math.min(1,prog),bh);
+  g.fillStyle='rgba(7,9,18,0.55)';
+  for(let i=1;i<7;i++) g.fillRect(bx+bw*PH[i]-1,by-2,2,bh+4);
+  g.strokeStyle='rgba(255,255,255,0.22)'; g.strokeRect(bx,by,bw,bh);
+  // stone counter
+  g.font='400 31px Inter, Arial, sans-serif';
+  g.fillStyle='rgba(208,216,238,0.92)';
+  g.fillText(placed.toLocaleString('en-US')+' / '+TOTAL.toLocaleString('en-US')+' STONES'+
+    '      '+Math.round(Math.min(1,prog)*100)+'%',384,186,720);
+  hudTex.needsUpdate=true;
+}
+let brandSprite=null,brandCtx=null,brandTex=null,brandRedrawAt=-1;
+function drawBrand(){
+  const g=brandCtx; if(!g) return;
+  g.clearRect(0,0,1024,200);
+  g.textAlign='center';
+  g.font='600 92px "Cormorant Garamond", Georgia, serif';
+  g.shadowColor='rgba(255,196,107,0.4)'; g.shadowBlur=26;
+  g.fillStyle='rgba(255,206,128,0.62)';
+  let t=brandText.toUpperCase().split('').join('  ');
+  g.fillText(t,512,128,980);
+  brandTex.needsUpdate=true;
+}
+if(brandText){
+  const c=document.createElement('canvas'); c.width=1024; c.height=200;
+  brandCtx=c.getContext('2d'); brandTex=new THREE.CanvasTexture(c);
+  brandSprite=new THREE.Sprite(new THREE.SpriteMaterial({map:brandTex,transparent:true,
+    opacity:0.95,depthWrite:false,depthTest:false,fog:false}));
+  brandSprite.renderOrder=998; camera.add(brandSprite);
+  drawBrand();
+}
+function layoutOverlays(){
+  const dist=10, visH=2*dist*Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
+  const visW=visH*camera.aspect;
+  if(hudSprite){
+    const w=Math.min(5.6,visW*0.86), h=w*232/768;
+    hudSprite.scale.set(w,h,1);
+    hudSprite.position.set(0,visH/2-h*0.78,-dist);
+  }
+  if(brandSprite){
+    const w=Math.min(6.0,visW*0.8), h=w*200/1024;
+    brandSprite.scale.set(w,h,1);
+    brandSprite.position.set(0,-visH/2+h*0.85,-dist);
+  }
+}
+layoutOverlays();
+
+/* ============================================================
+   MOOD APPLY (also drives the M key)
+   ============================================================ */
+function applyMood(){
+  const m=MOODS[mood];
+  scene.fog.color.setHex(m.fog); scene.fog.density=m.fogD;
+  renderer.setClearColor(m.clear);
+  hemi.color.setHex(m.hemiSky); hemi.groundColor.setHex(m.hemiGnd); hemi.intensity=m.hemiI;
+  sun.color.setHex(m.sun); sun.intensity=m.sunI;
+  inner.color.setHex(m.inner); inner.intensity=m.innerI;
+  sky.material.map=skyTexture(); sky.material.map.needsUpdate=true; sky.material.needsUpdate=true;
+  starMat.opacity=m.stars;
+  sunSprite.material.map=sunSpriteTex(m.sunSprite); sunSprite.material.needsUpdate=true;
+  sunSprite.visible=m.sunSprite!=='none';
+  ground.material.color.setHex(m.ground);
+  beamMat.color.setHex(m.ray);
+  motes.mat.color.setHex(m.ray);
+  roseGlow.material.color.setHex(m.ray);
+  applyLumColors();
+}
+applyMood();
+
+/* ============================================================
+   CAMERA DIRECTOR — orbit (default) · nave · rose
+   ============================================================ */
+let raysT=0,heroK=0,completeAt=-1;
+function updateCamera(){
+  const prog=Math.min(1,elapsed/BUILD_T);
+  const rise=smooth(0.05,0.9,prog);
+  const roseT=batchTotal[5]?batchPlaced[5]/batchTotal[5]:0;
+  const spireT=batchTotal[6]?batchPlaced[6]/batchTotal[6]:0;
+  if(camMode==='orbit'){
+    const az=0.55+elapsed*0.085;
+    const r=60+4*Math.sin(elapsed*0.05)+heroK*7;
+    const cy=12.5+rise*7+1.5*Math.sin(elapsed*0.09);
+    camera.position.set(Math.sin(az)*r,cy,-1.5+Math.cos(az)*r);
+    camera.lookAt(0,5.5+rise*6.5,-1.5);
+  }else if(camMode==='nave'){
+    camera.position.set(
+      0.8*Math.sin(elapsed*0.11),
+      4.0+0.35*Math.sin(elapsed*0.07)+raysT*0.9,
+      -11.5+1.8*Math.sin(elapsed*0.045));
+    camera.lookAt(0,8.2+raysT*1.3,10);
+  }else{ // rose
+    camera.position.set(
+      6*Math.sin(elapsed*0.05),
+      9.2+0.7*Math.sin(elapsed*0.07),
+      27.5-2.5*roseT+heroK*1.5);
+    camera.lookAt(0,ROSE_Y+spireT*2.2,10);
+  }
+}
+
+/* ============================================================
+   UI / HARNESS
+   ============================================================ */
+const hud=document.getElementById('hud');
+let cursorTimer=null;
+addEventListener('mousemove',()=>{
+  document.body.classList.remove('nocursor');
+  clearTimeout(cursorTimer);
+  cursorTimer=setTimeout(()=>{ if(started) document.body.classList.add('nocursor'); },2400);
+});
+function start(){
+  if(started) return;
+  started=true;
+  try{ initAudio(); if(ac&&ac.state==='suspended') ac.resume(); }catch(e){}
+  if(elapsed<PRE) elapsed=PRE;     // pre-roll: frame 1 is already mid-foundation
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h') hud.classList.toggle('ghost');
+  else if(k==='c'){
+    const order=['orbit','nave','rose'];
+    camMode=order[(order.indexOf(camMode)+1)%order.length];
+    camera.fov=CAM_FOV[camMode]; camera.updateProjectionMatrix(); layoutOverlays();
+  }else if(k==='m'){
+    const order=['dawn','candlelight','moonlit'];
+    mood=order[(order.indexOf(mood)+1)%order.length];
+    applyMood();
+  }
+});
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+  layoutOverlays();
+});
+window.__start=start;
+if(PARAMS.get('hud')==='0') hud.style.display='none';
+if(PARAMS.get('autostart')==='1') setTimeout(start,150);
+
+/* ============================================================
+   MAIN LOOP — all per-frame work in renderFrame(dt); sim time is
+   accumulated `elapsed` only (never wall clock)
+   ============================================================ */
+let elapsed=0,lastPhase=-1,clackTimer=0,clackAcc=0,tollT=8,completeFired=false;
+function curPhase(){
+  const f=elapsed/BUILD_T;
+  if(f>=1) return 7;
+  let p=0; for(let i=0;i<7;i++) if(f>=PH[i]) p=i;
+  return p;
+}
+function renderFrame(dt){
+  const landings=updateSystem(stoneSys)+updateSystem(lumSys);
+  const phase=curPhase();
+
+  /* batch reveal events → bells + pad layers (catch up after pre-roll) */
+  if(started&&ac){
+    const tp=Math.min(6,phase);
+    if(tp>lastPhase){
+      for(let p=lastPhase+1;p<=tp;p++) onPhase(p,p===tp);
+      lastPhase=tp;
+    }
+  }
+  /* stone clack percussion, rate-limited */
+  clackTimer-=dt; clackAcc+=landings;
+  if(started&&ac&&clackAcc>0&&clackTimer<=0){
+    clack(Math.min(1,clackAcc/4));
+    clackAcc=0; clackTimer=0.06+Math.random()*0.05;
+  }else if(clackTimer<=-1){ clackAcc=0; }
+
+  /* completion: hold the hero shot, resolve the chord, toll softly */
+  if(placed>=TOTAL&&!completeFired){
+    completeFired=true; completeAt=elapsed;
+    if(started&&ac) resolveChord();
+  }
+  if(completeFired){
+    heroK=smooth(0,5,elapsed-completeAt);
+    if(started&&ac){
+      tollT-=dt;
+      if(tollT<=0){
+        bell([293.66,369.99,440,587.33][Math.floor(Math.random()*4)],0.22,0,5);
+        tollT=7+Math.random()*4;
+      }
+    }
+  }
+
+  /* god rays bloom as the roof closes */
+  const roofFrac=batchTotal[4]?batchPlaced[4]/batchTotal[4]:0;
+  const raysTarget=Math.pow(roofFrac,1.4);
+  raysT+=(raysTarget-raysT)*(1-Math.exp(-1.3*dt));
+  const m=MOODS[mood];
+  beamMat.opacity=raysT*m.rayA*(0.85+0.15*Math.sin(elapsed*0.6));
+  motes.mat.opacity=raysT*0.5;
+  if(raysT>0.02){
+    const p=motes.pos,b=motes.base,ph=motes.ph;
+    for(let i=0;i<motes.n;i++){
+      const yy=b[i*3+1]-elapsed*(0.22+0.1*Math.sin(ph[i]));
+      p[i*3+1]=1+((yy%11)+11)%11;
+      p[i*3]=b[i*3]+Math.sin(elapsed*0.3+ph[i])*0.5;
+      p[i*3+2]=b[i*3+2]+Math.cos(elapsed*0.23+ph[i])*0.5;
+    }
+    motes.pts.geometry.attributes.position.needsUpdate=true;
+  }
+  sun.intensity=m.sunI*(1+raysT*0.15);
+
+  /* rose halo breathes once the mandala forms */
+  const roseFrac=batchTotal[5]?batchPlaced[5]/batchTotal[5]:0;
+  const rg=roseFrac*(7+0.5*Math.sin(elapsed*0.8));
+  roseGlow.scale.set(Math.max(0.1,rg),Math.max(0.1,rg),1);
+  roseGlow.material.opacity=roseFrac*0.34*m.rayA;
+  inner.intensity=m.innerI*(0.25+0.75*smooth(0.1,0.6,elapsed/BUILD_T));
+
+  /* landing dust puffs */
+  for(const d of dustPool){
+    if(d.life>0){
+      d.life-=dt;
+      const k=1-Math.max(0,d.life)/0.42;
+      d.sp.scale.set(0.6+k*1.3,0.6+k*1.3,1);
+      d.sp.material.opacity=0.4*(1-k);
+      if(d.life<=0) d.sp.visible=false;
+    }
+  }
+
+  /* in-canvas HUD (throttled redraw) */
+  if(hudCtx&&(elapsed>=hudNext||phase!==hudPhaseDrawn)){
+    drawHUD(phase,placed/TOTAL);
+    hudNext=elapsed+0.12; hudPhaseDrawn=phase;
+  }
+  if(brandSprite&&started){
+    if(brandRedrawAt<0) brandRedrawAt=elapsed+1.6;     // redraw once webfont is in
+    else if(brandRedrawAt>0&&elapsed>=brandRedrawAt){ drawBrand(); brandRedrawAt=0; }
+  }
+
+  updateCamera();
+  renderer.render(scene,camera);
+}
+
+window.__tick=(dt)=>{ elapsed+=dt; renderFrame(dt); };
+let last=performance.now();
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000; last=now;
+  if(dt>0.05) dt=0.05;
+  elapsed+=dt;
+  renderFrame(dt);
+}
+if(!FIXED) animate(); else renderFrame(0);
+window.__READY__=true;
+} /* end main() */
+</script>
+</body>
+</html>

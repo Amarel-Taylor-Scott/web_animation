@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reaction Diffusion</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#05050a}
+  body{font-family:'Inter',sans-serif;color:#f0f5ff}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 42%,rgba(24,48,58,.42),rgba(4,4,9,.86) 76%);transition:opacity 1.2s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:600;font-size:clamp(30px,5.7vw,80px);letter-spacing:.24em;text-indent:.24em;background:linear-gradient(180deg,#fff 14%,#7affd4 54%,#ff70c8);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 28px rgba(100,255,210,.23))}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:#9bb8ba;letter-spacing:.11em}
+  #boot .start{margin-top:24px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:#7affd4;animation:pulse 2.3s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#66758a;white-space:nowrap}
+  #keys span{color:#9fd6c8}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 54%,rgba(0,0,0,.62) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost"><div id="keys"><span>1 2 3</span>&nbsp;animal / coral / neon&nbsp;&nbsp;|&nbsp;&nbsp;<span>D</span>&nbsp;drop chemical&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span>&nbsp;hide</div></div>
+<div id="boot">
+  <h1>REACTION&nbsp;DIFFUSION</h1>
+  <div class="sub">two chemicals chasing each other can paint stripes, spots, coral, and fingerprints</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+<script>
+/* Params: ?palette=animal|coral|neon ?feed=.037 ?kill=.061 ?labels=1 */
+const PARAMS=new URLSearchParams(location.search);
+(function(){const s=PARAMS.get('seed');if(s===null)return;let a=((parseInt(s,10)||1)>>>0);Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};})();
+(function(){const brand=PARAMS.get('brand');if(!brand)return;const b=document.createElement('div');b.textContent=brand;b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;font-family:Cormorant Garamond,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;color:rgba(122,255,212,.48);pointer-events:none;white-space:nowrap;text-shadow:0 0 24px rgba(122,255,212,.3)';document.body.appendChild(b);})();
+function showFatal(title,msg){window.__FATAL__=title;document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#05050a;color:#f0f5ff;font-family:Inter,sans-serif">'+title+'<br>'+msg+'</div>';}
+const cv=document.createElement('canvas');document.body.appendChild(cv);const g=cv.getContext('2d');if(!g)showFatal('NO 2D CANVAS','This browser refused a 2D context.');
+let W=0,H=0,DPR=1,palette=PARAMS.get('palette')||'animal';if(!['animal','coral','neon'].includes(palette))palette='animal';
+let feed=parseFloat(PARAMS.get('feed')||'.037'),kill=parseFloat(PARAMS.get('kill')||'.061'),labels=PARAMS.get('labels')!=='0';
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';g.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener('resize',resize);resize();
+const SW=190,SH=120,N=SW*SH,sim=document.createElement('canvas'),sg=sim.getContext('2d');sim.width=SW;sim.height=SH;const img=sg.createImageData(SW,SH);
+let U=new Float32Array(N),V=new Float32Array(N),U2=new Float32Array(N),V2=new Float32Array(N);
+function at(x,y){x=(x+SW)%SW;y=(y+SH)%SH;return y*SW+x;}
+function drop(cx,cy,r){for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){if(x*x+y*y<r*r){const i=at(cx+x,cy+y);V[i]=.75+Math.random()*.2;U[i]=.25;}}}
+function reset(){for(let i=0;i<N;i++){U[i]=1;V[i]=0;}for(let i=0;i<18;i++)drop((Math.random()*SW)|0,(Math.random()*SH)|0,5+Math.random()*12|0);}
+reset();
+let ac=null,master=null,started=false,tone=null,toneGain=null,elapsed=0;
+function initAudio(){ac=new (window.AudioContext||window.webkitAudioContext)();const comp=ac.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=3;comp.connect(ac.destination);master=ac.createGain();master.gain.value=.72;master.connect(comp);tone=ac.createOscillator();tone.type='sine';tone.frequency.value=110;toneGain=ac.createGain();toneGain.gain.value=.07;tone.connect(toneGain);toneGain.connect(master);tone.start(ac.currentTime);}
+function stepRD(){
+  for(let y=0;y<SH;y++)for(let x=0;x<SW;x++){
+    const i=at(x,y),u=U[i],v=V[i];
+    const lu=U[at(x-1,y)]+U[at(x+1,y)]+U[at(x,y-1)]+U[at(x,y+1)]-4*u;
+    const lv=V[at(x-1,y)]+V[at(x+1,y)]+V[at(x,y-1)]+V[at(x,y+1)]-4*v;
+    const uvv=u*v*v;
+    U2[i]=u+(.16*lu-uvv+feed*(1-u));
+    V2[i]=v+(.08*lv+uvv-(feed+kill)*v);
+    if(U2[i]<0)U2[i]=0;if(U2[i]>1)U2[i]=1;if(V2[i]<0)V2[i]=0;if(V2[i]>1)V2[i]=1;
+  }
+  const tu=U;U=U2;U2=tu;const tv=V;V=V2;V2=tv;
+}
+function color(v){
+  if(palette==='coral')return [20+220*v,70+130*v,95+60*v];
+  if(palette==='neon')return [30+210*v,255*Math.sin(v*1.57),170+80*(1-v)];
+  return [235-200*v,210-150*v,120-80*v];
+}
+function draw(){
+  elapsed+=.016;for(let i=0;i<6;i++)stepRD();
+  for(let i=0;i<N;i++){const v=Math.max(0,Math.min(1,V[i]*2.4));const c=color(v),j=i*4;img.data[j]=c[0];img.data[j+1]=c[1];img.data[j+2]=c[2];img.data[j+3]=255;}
+  sg.putImageData(img,0,0);g.imageSmoothingEnabled=false;g.drawImage(sim,0,0,W,H);
+  if(labels){g.fillStyle='rgba(240,245,255,.9)';g.font='600 '+Math.max(15,W*.018)+'px Inter,sans-serif';g.fillText('REACTION-DIFFUSION PATTERN GROWTH',32,48);g.fillStyle='rgba(180,205,200,.84)';g.font='500 '+Math.max(12,W*.012)+'px Inter,sans-serif';g.fillText('activator + inhibitor: tiny equations, organic-looking pattern',32,76);g.fillText('feed '+feed.toFixed(3)+' | kill '+kill.toFixed(3)+' | palette '+palette,32,H-34);}
+  if(tone){tone.frequency.value=90+V[(SW*(SH/2|0)+SW/2)|0]*600;toneGain.gain.value=.045+.045*Math.sin(elapsed*.7);}
+  requestAnimationFrame(draw);
+}
+function start(){if(started)return;started=true;try{initAudio();if(ac&&ac.state==='suspended')ac.resume();}catch(e){}document.getElementById('boot').classList.add('gone');const hud=document.getElementById('hud');hud.classList.remove('ghost');setTimeout(()=>hud.classList.add('ghost'),4200);}
+addEventListener('pointerdown',start);addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='h')document.getElementById('hud').classList.toggle('ghost');if(k==='d')drop((Math.random()*SW)|0,(Math.random()*SH)|0,12);if(k==='1')palette='animal';if(k==='2')palette='coral';if(k==='3')palette='neon';});
+window.__start=start;if(PARAMS.get('hud')==='0')document.getElementById('hud').style.display='none';if(PARAMS.get('autostart')==='1')setTimeout(start,150);requestAnimationFrame(draw);window.__READY__=true;
+</script>
+</body>
+</html>

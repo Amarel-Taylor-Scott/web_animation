@@ -1,0 +1,1300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Starship Skim</title>
+<!-- ============================================================
+  STARSHIP SKIM — a sleek dart starship on a fast, low pass over
+  an alien world: open biolume ocean -> glowing canyon -> neon
+  city sprawl, on an endless recycled course (seamless 68s cycle
+  at speed=1). Portrait-first composition.
+
+  Harness contract: ?autostart=1 ?seed=N ?hud=0 ?brand=TEXT
+    + ?cam=wing|belly|chase  ?mood=abyss|ember|aurora
+    + ?speed=0.4..2.2        ?ihud=0 (hide in-canvas cockpit HUD)
+    + ?fixedstep=1 (offline render via window.__tick(dt))
+  window.__start() / window.__READY__ / window.__FATAL__ honored.
+  All audio synthesized in-page, created inside start():
+  every chain -> master gain -> compressor -> ctx.destination.
+   ============================================================ -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#e8ecff; --dim:#8a93b8; --gold:#ffc46b; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#04050d}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  canvas{display:block}
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(8,12,30,.42), rgba(3,4,11,.78) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(38px,7vw,92px);letter-spacing:.3em;text-indent:.3em;
+    background:linear-gradient(180deg,#fff 20%,#7be0ff 60%,#2e6ab0);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(110,220,255,.25));
+  }
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:var(--dim);letter-spacing:.12em}
+  #boot .start{margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:#7be0ff;animation:pulse 2.4s ease-in-out infinite}
+  #boot .tips{font-size:11px;letter-spacing:.18em;color:#5a6184}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #np{position:absolute;top:26px;left:30px;font-size:11px;letter-spacing:.3em;color:var(--dim);text-transform:uppercase}
+  #np b{display:block;margin-top:7px;font-family:'Cormorant Garamond',serif;font-weight:600;font-style:italic;
+    font-size:21px;letter-spacing:.06em;color:var(--ink);text-transform:none}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5a6184;white-space:nowrap}
+  #keys span{color:var(--dim)}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center, transparent 52%, rgba(0,0,6,.6) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div id="np">Now skimming<b id="npName">Abyss · wing cam</b></div>
+  <div id="keys"><span>1·2·3</span>&nbsp;abyss / ember / aurora&nbsp;&nbsp;·&nbsp;&nbsp;<span>C</span>&nbsp;camera&nbsp;&nbsp;·&nbsp;&nbsp;<span>H</span>&nbsp;hide</div>
+</div>
+<div id="boot">
+  <h1>STARSHIP&nbsp;SKIM</h1>
+  <div class="sub">wave-top over an alien ocean · through the biolume canyon · into the neon sprawl</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+  <div class="tips">FULLSCREEN F11 · UI HIDES ITSELF · PRESS H TO RECALL IT</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+if(typeof THREE==='undefined'){
+  document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+}
+</script>
+<script src="../vendor/three.r128.extras.js"></script><!-- optional: THREE.SimplexNoise (scene degrades gracefully without it) -->
+<script>
+/* ---------- harness contract ---------- */
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';   // offline frame-by-frame rendering via window.__tick(dt)
+(function(){
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+</script>
+<script>
+function showFatal(title, msgHtml){
+  window.__FATAL__=title;
+  const boot=document.getElementById('boot'); if(boot) boot.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;'+
+    'align-items:center;justify-content:center;gap:18px;text-align:center;padding:32px;'+
+    'background:#04050d;color:#e8ecff;font-family:Inter,sans-serif';
+  d.innerHTML='<div style="font-family:\'Cormorant Garamond\',serif;font-weight:600;'+
+    'font-size:32px;letter-spacing:.24em;color:#7be0ff">STARSHIP SKIM</div>'+
+    '<div style="font-size:13px;letter-spacing:.22em;color:#8a93b8">'+title+'</div>'+
+    '<div style="max-width:540px;line-height:1.9;font-size:13px;color:#aab2d4">'+msgHtml+'</div>';
+  document.body.appendChild(d);
+}
+function webglOK(){
+  try{ const c=document.createElement('canvas');
+    return !!(window.WebGLRenderingContext &&
+      (c.getContext('webgl2')||c.getContext('webgl')||c.getContext('experimental-webgl')));
+  }catch(e){ return false; }
+}
+if(typeof THREE==='undefined'){
+  showFatal('THE 3D ENGINE DID NOT LOAD',
+    'Keep this file inside its folder so <b style="color:#e8ecff">../vendor/three.r128.min.js</b> resolves, '+
+    'or restore the connection for the CDN fallback.');
+}else if(!webglOK()){
+  showFatal('THIS WINDOW HAS NO GPU ACCESS (WEBGL)',
+    'Open the file directly in desktop Chrome with hardware acceleration enabled (chrome://gpu).');
+}else{
+  main();
+}
+
+function main(){
+'use strict';
+
+/* ============================================================
+   PARAMS & MOODS
+   ============================================================ */
+const MOODS={
+  abyss:{label:'Abyss',
+    zen:'#060a1f', mid:'#0c1d3c', hor:'#1c5070', below:'#06101c',
+    nebula:['#27538f','#2f7e90','#5a3fa0'], aurora:null, stars:'#cfe2ff',
+    moonA:'#e8f2ff', moonB:'#a8e8de', fog:'#0b1d2c',
+    deep:'#041824', shal:'#0c4f60', spark:'#3df2d0', bio:1.0,
+    rockD:'#0a111e', rockL:'#3a4a68',
+    bioA:'#2fe8c8', bioB:'#41b8ff',
+    neon:['#2fe0ff','#7a5cff','#ff4fd8','#2bffb3'], grid:'#22cfe8',
+    engine:'#6ee8ff', trail:'#3ec8ff', hud:'#8be8ff',
+    hemiS:'#33518c', hemiG:'#0a1422', moonLight:'#aac6ee', pulse:44},
+  ember:{label:'Ember',
+    zen:'#150508', mid:'#3a0e10', hor:'#7c2c14', below:'#1a0709',
+    nebula:['#8c2a1e','#b2541e','#6b1a46'], aurora:null, stars:'#ffe2c4',
+    moonA:'#ffe0b0', moonB:'#ff9d6b', fog:'#2a0e10',
+    deep:'#1b070b', shal:'#5c1f1a', spark:'#ff9a3c', bio:0.9,
+    rockD:'#170a0c', rockL:'#5c3022',
+    bioA:'#ff7a2a', bioB:'#ffb13d',
+    neon:['#ffb52e','#ff5c2a','#ff2e63','#ffd23f'], grid:'#ff8c2a',
+    engine:'#ffb35c', trail:'#ff8a3c', hud:'#ffc27a',
+    hemiS:'#7a3a22', hemiG:'#160a08', moonLight:'#ffc090', pulse:39},
+  aurora:{label:'Aurora',
+    zen:'#04140f', mid:'#093224', hor:'#19684a', below:'#061812',
+    nebula:['#128c5a','#2bd98f','#5b2fa8'], aurora:'#4dffa0', stars:'#dcffe8',
+    moonA:'#e0ffe9', moonB:'#c0a8ff', fog:'#0a241c',
+    deep:'#031a10', shal:'#0c5440', spark:'#5cff9e', bio:1.1,
+    rockD:'#0a140e', rockL:'#2c4a36',
+    bioA:'#51ff9c', bioB:'#a86bff',
+    neon:['#39ffa1','#8a5bff','#2ee6ff','#d8ff4f'], grid:'#36e08a',
+    engine:'#7dffba', trail:'#4fff9e', hud:'#8effc2',
+    hemiS:'#2a6a4a', hemiG:'#081410', moonLight:'#b0e8c8', pulse:42},
+};
+let moodKey=(PARAMS.get('mood')||'abyss').toLowerCase(); if(!MOODS[moodKey]) moodKey='abyss';
+let camKey =(PARAMS.get('cam') ||'wing').toLowerCase();  if(!['wing','belly','chase'].includes(camKey)) camKey='wing';
+let speedFac=parseFloat(PARAMS.get('speed')); if(!isFinite(speedFac)) speedFac=1; speedFac=Math.min(2.2,Math.max(0.4,speedFac));
+const SHOW_IHUD=PARAMS.get('ihud')!=='0';
+const BRAND=PARAMS.get('brand')||'';
+
+/* mood palette as THREE.Color objects (rebuilt on mood switch) */
+let M=null, MM={};
+function buildPalette(){
+  M=MOODS[moodKey]; MM={};
+  for(const k of ['zen','mid','hor','below','fog','deep','shal','spark','rockD','rockL','bioA','bioB','grid','engine','trail','hemiS','hemiG','moonLight','moonA','moonB'])
+    MM[k]=new THREE.Color(M[k]);
+  MM.neon=M.neon.map(c=>new THREE.Color(c));
+}
+buildPalette();
+
+/* ============================================================
+   HELPERS, SEEDED NOISE (pure — safe for chunk recycling)
+   ============================================================ */
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const mix=(a,b,t)=>a+(b-a)*t;
+function s01(u){u=clamp(u,0,1);return u*u*(3-2*u);}
+const SEEDC=Math.random()*941.7+13.1;                 // derived from (possibly seeded) RNG once
+function h01(n){const x=Math.sin(n*127.1+SEEDC)*43758.5453;return x-Math.floor(x);}
+/* value-noise fallback + optional SimplexNoise from vendored extras */
+const PERM=new Uint8Array(512);
+{ const t=[]; for(let i=0;i<256;i++)t[i]=i;
+  for(let i=255;i>0;i--){const j=(Math.random()*(i+1))|0;const tt=t[i];t[i]=t[j];t[j]=tt;}
+  for(let i=0;i<512;i++)PERM[i]=t[i&255]; }
+function vn2(x,y){
+  let X=Math.floor(x),Y=Math.floor(y);
+  const fx=x-X,fy=y-Y; X&=255;Y&=255;
+  const ux=fx*fx*(3-2*fx), uy=fy*fy*(3-2*fy);
+  const a=PERM[(PERM[X]+Y)&255]/127.5-1, b=PERM[(PERM[X+1]+Y)&255]/127.5-1,
+        c=PERM[(PERM[X]+Y+1)&255]/127.5-1, d=PERM[(PERM[X+1]+Y+1)&255]/127.5-1;
+  return a+(b-a)*ux+(c-a)*uy+(a-b-c+d)*ux*uy;
+}
+const n2=(typeof THREE.SimplexNoise!=='undefined')
+  ?(function(){const sx=new THREE.SimplexNoise();return (x,y)=>sx.noise(x,y);})()
+  :vn2;
+
+/* ============================================================
+   THE COURSE — one 4800u cycle: ocean -> canyon -> city -> loop
+   ============================================================ */
+const CYCLE=4800, OC_END=1400, CA_END=3100, BLEND=210;
+const BASE_SPEED=CYCLE/68;                 // one full cycle in exactly 68 s at speed=1
+const K1=Math.PI*2*5/CYCLE, K2=Math.PI*2*2/CYCLE;
+const smOf=sv=>((sv%CYCLE)+CYCLE)%CYCLE;
+function spanW(sm,a,b){           // raised-cosine biome weight, wrap-aware
+  let w=0;
+  for(let o=-CYCLE;o<=CYCLE;o+=CYCLE){
+    const t=sm+o;
+    const v=s01((t-(a-BLEND*0.5))/BLEND)*(1-s01((t-(b-BLEND*0.5))/BLEND));
+    if(v>w)w=v;
+  }
+  return w;
+}
+const wOAt=sm=>spanW(sm,0,OC_END), wCAt=sm=>spanW(sm,OC_END,CA_END), wTAt=sm=>spanW(sm,CA_END,CYCLE);
+/* noise that is exactly CYCLE-periodic along s (crossfades the last LAP units
+   into the cycle start) so chunk recycling makes a seamless infinite loop */
+const LAP=240;
+function nsm(a,sv,fs){
+  const sm=smOf(sv);
+  const v=n2(a,sm*fs);
+  if(sm<CYCLE-LAP)return v;
+  const t=(sm-(CYCLE-LAP))/LAP;
+  return mix(v,n2(a,(sm-CYCLE)*fs),t);
+}
+function courseX(sv){ return 40*Math.sin(sv*K1)+24*Math.sin(sv*K2+1.35); }
+function bump(t,c,w,a){ const u=(t-c)/w; return a*Math.exp(-u*u); }
+function latBias(sm){            // choreographed near-wall passes + city slalom
+  return bump(sm,2050,60,8.5)+bump(sm,2480,60,-8.5)+bump(sm,3850,70,7)+bump(sm,4080,70,-7);
+}
+function hoverBias(sm){          // choreographed dips and climbs
+  return bump(sm,600,90,-1.7)+bump(sm,2900,80,-1.4)+bump(sm,3450,140,3.2)+bump(sm,4300,90,-2.2);
+}
+function boostAt(sm){ return bump(sm,1480,120,0.55)+bump(sm,3380,180,1.0); }
+function xAt(sv){ return courseX(sv)+latBias(smOf(sv)); }
+
+/* terrain height — PURE function of world (x, course distance s) */
+function heightAt(x,sv){
+  const sm=smOf(sv);
+  const wO=wOAt(sm), wC=wCAt(sm), wT=wTAt(sm);
+  let h=0;
+  if(wO>0.001) h+=wO*(-11+1.8*nsm(x*0.013,sv,0.011));
+  if(wC>0.001){
+    const dx=x-courseX(sv);
+    const floorH=2.3+1.0*nsm(x*0.05+11,sv,0.04)-1.3*Math.exp(-dx*dx/26);
+    const W=15+3.5*nsm(3.7,sv,0.012);
+    const ramp=s01((Math.abs(dx)-W)/46);
+    const wallH=44+16*(0.5+0.5*nsm(x*0.03+9.1,sv,0.018));
+    const plateau=6*(0.5+0.5*nsm(x*0.02+50,sv,0.02));
+    h+=wC*(floorH+ramp*(wallH+plateau));
+  }
+  if(wT>0.001) h+=wT*(1.1+0.5*nsm(x*0.05+99,sv,0.05));
+  return h;
+}
+
+/* ============================================================
+   AUDIO — engine saws through a throttle lowpass, sub, air rush,
+   ocean wash, city sub-pulse, doppler-ish whooshes. Built inside
+   start(); every chain -> master gain -> compressor -> destination.
+   ============================================================ */
+let ac=null, master=null, started=false;
+const AU={oscs:[],bases:[46,46.7,92.8],lp:null,engOut:null,sub:null,subG:null,
+          airG:null,washG:null,pulseOsc:null,pulseG:null,nzWhite:null,nzBrown:null};
+function noiseBuffer(brown){
+  const len=ac.sampleRate*2.5, buf=ac.createBuffer(1,len,ac.sampleRate);
+  const d=buf.getChannelData(0); let lv=0;
+  for(let i=0;i<len;i++){
+    const w=Math.random()*2-1;
+    if(brown){ lv=(lv+0.02*w)/1.02; d[i]=lv*3.5; } else d[i]=w;
+  }
+  return buf;
+}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-16; comp.ratio.value=3.5; comp.attack.value=0.008; comp.release.value=0.28;
+  comp.connect(ac.destination);
+  master=ac.createGain(); master.gain.value=0.85; master.connect(comp);
+  const t=ac.currentTime;
+  AU.nzWhite=noiseBuffer(false); AU.nzBrown=noiseBuffer(true);
+
+  // layered engine hum — detuned saws through a throttle-keyed lowpass
+  const engMix=ac.createGain(); engMix.gain.value=0.16;
+  AU.lp=ac.createBiquadFilter(); AU.lp.type='lowpass'; AU.lp.frequency.value=520; AU.lp.Q.value=2.0;
+  AU.engOut=ac.createGain(); AU.engOut.gain.value=0.5;
+  engMix.connect(AU.lp); AU.lp.connect(AU.engOut); AU.engOut.connect(master);
+  for(const b of AU.bases){
+    const o=ac.createOscillator(); o.type='sawtooth'; o.frequency.value=b;
+    o.connect(engMix); o.start(t); AU.oscs.push(o);
+  }
+  // sub layer
+  AU.sub=ac.createOscillator(); AU.sub.type='sine'; AU.sub.frequency.value=30;
+  AU.subG=ac.createGain(); AU.subG.gain.value=0.12;
+  AU.sub.connect(AU.subG); AU.subG.connect(master); AU.sub.start(t);
+  const lfo=ac.createOscillator(); lfo.frequency.value=0.13;
+  const lfoG=ac.createGain(); lfoG.gain.value=0.04;
+  lfo.connect(lfoG); lfoG.connect(AU.subG.gain); lfo.start(t);
+
+  // air rush — speed-keyed high noise
+  const air=ac.createBufferSource(); air.buffer=AU.nzWhite; air.loop=true;
+  const hp=ac.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=900;
+  AU.airG=ac.createGain(); AU.airG.gain.value=0.0;
+  air.connect(hp); hp.connect(AU.airG); AU.airG.connect(master); air.start(t);
+
+  // ocean wash — brown noise breathing through a lowpass (gain keyed to ocean weight)
+  const wash=ac.createBufferSource(); wash.buffer=AU.nzBrown; wash.loop=true;
+  const wlp=ac.createBiquadFilter(); wlp.type='lowpass'; wlp.frequency.value=300;
+  AU.washG=ac.createGain(); AU.washG.gain.value=0.0;
+  wash.connect(wlp); wlp.connect(AU.washG); AU.washG.connect(master); wash.start(t);
+
+  // deep city pulse — a megastructure heartbeat, enveloped per beat
+  AU.pulseOsc=ac.createOscillator(); AU.pulseOsc.type='sine'; AU.pulseOsc.frequency.value=M.pulse;
+  AU.pulseG=ac.createGain(); AU.pulseG.gain.value=0.0;
+  AU.pulseOsc.connect(AU.pulseG); AU.pulseG.connect(master); AU.pulseOsc.start(t);
+}
+function whoosh(side,depth){     // doppler-ish near-terrain pass
+  if(!ac) return;
+  const t=ac.currentTime, dur=1.25;
+  const src=ac.createBufferSource(); src.buffer=AU.nzWhite;
+  const bp=ac.createBiquadFilter(); bp.type='bandpass'; bp.Q.value=1.3;
+  bp.frequency.setValueAtTime(2300,t);
+  bp.frequency.exponentialRampToValueAtTime(330,t+dur);
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.4*(depth||1),t+0.16);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  const pan=ac.createStereoPanner();
+  pan.pan.setValueAtTime(0.75*side,t);
+  pan.pan.linearRampToValueAtTime(-0.5*side,t+dur*0.8);
+  src.connect(bp); bp.connect(g); g.connect(pan); pan.connect(master);
+  src.start(t); src.stop(t+dur+0.1);
+}
+let beatN=0;
+function cityPulse(w){
+  if(!ac) return;
+  const t=ac.currentTime;
+  AU.pulseG.gain.cancelScheduledValues(t);
+  AU.pulseG.gain.setValueAtTime(AU.pulseG.gain.value,t);
+  AU.pulseG.gain.linearRampToValueAtTime(0.30*w,t+0.06);
+  AU.pulseG.gain.exponentialRampToValueAtTime(0.0001,t+0.6);
+  if((beatN++&1)===0){           // every other beat: a soft answering blip
+    const o=ac.createOscillator(); o.type='triangle';
+    o.frequency.setValueAtTime(M.pulse*9,t);
+    o.frequency.exponentialRampToValueAtTime(M.pulse*4.5,t+0.3);
+    const g=ac.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.05*w,t+0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.5);
+    const pan=ac.createStereoPanner(); pan.pan.value=(beatN&2)?0.5:-0.5;
+    o.connect(g); g.connect(pan); pan.connect(master); o.start(t); o.stop(t+0.6);
+  }
+}
+
+/* ============================================================
+   SCENE / RENDERER
+   ============================================================ */
+const scene=new THREE.Scene();
+scene.fog=new THREE.FogExp2(MM.fog.getHex(),0.0026);
+const camera=new THREE.PerspectiveCamera(58, innerWidth/innerHeight, 0.1, 1500);
+scene.add(camera);   // so camera-pinned HUD/brand planes render
+
+const renderer=(function(){
+  const attempts=[
+    {antialias:true,  powerPreference:'high-performance'},
+    {antialias:false, powerPreference:'high-performance', failIfMajorPerformanceCaveat:false},
+    {antialias:false, failIfMajorPerformanceCaveat:false}
+  ];
+  for(const o of attempts){ try{ return new THREE.WebGLRenderer(Object.assign({preserveDrawingBuffer:FIXED},o)); }catch(e){} }
+  return null;
+})();
+if(!renderer){
+  showFatal('WEBGL CONTEXT COULD NOT BE CREATED',
+    'Enable hardware acceleration (chrome://gpu), or record through the project harness '+
+    'which enables a software GPU.');
+  return;
+}
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(0x04050d);
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.1;
+renderer.outputEncoding=THREE.sRGBEncoding;
+document.body.appendChild(renderer.domElement);
+
+/* soft round particle texture (Points without a map render as squares) */
+function radialTex(core){
+  const c=document.createElement('canvas'); c.width=c.height=64;
+  const g=c.getContext('2d');
+  const grd=g.createRadialGradient(32,32,0,32,32,32);
+  grd.addColorStop(0,'rgba(255,255,255,'+(core||0.95)+')');
+  grd.addColorStop(0.35,'rgba(255,255,255,0.32)');
+  grd.addColorStop(1,'rgba(255,255,255,0)');
+  g.fillStyle=grd; g.fillRect(0,0,64,64);
+  return new THREE.CanvasTexture(c);
+}
+const TEX_SOFT=radialTex(0.95), TEX_GLOW=radialTex(1.0);
+
+/* ============================================================
+   SKY DOME — nebula + stars + twin moons in one CanvasTexture
+   ============================================================ */
+const skyCanvas=document.createElement('canvas'); skyCanvas.width=2048; skyCanvas.height=1024;
+const skyTex=new THREE.CanvasTexture(skyCanvas); skyTex.wrapS=THREE.RepeatWrapping;
+function drawMoon(g,x,y,r,colMain,ringed){
+  const W=skyCanvas.width;
+  for(const ox of [-W,0,W]){
+    const mx=x+ox;
+    g.globalCompositeOperation='lighter';
+    let halo=g.createRadialGradient(mx,y,r*0.4,mx,y,r*3.1);
+    halo.addColorStop(0,'rgba(200,225,255,0.30)');
+    halo.addColorStop(0.4,'rgba(160,200,255,0.10)');
+    halo.addColorStop(1,'rgba(160,200,255,0)');
+    g.fillStyle=halo; g.beginPath(); g.arc(mx,y,r*3.1,0,Math.PI*2); g.fill();
+    if(ringed){
+      g.strokeStyle='rgba(220,235,255,0.30)'; g.lineWidth=r*0.13;
+      g.beginPath(); g.ellipse(mx,y,r*1.95,r*0.52,-0.32,0,Math.PI*2); g.stroke();
+      g.strokeStyle='rgba(220,235,255,0.14)'; g.lineWidth=r*0.3;
+      g.beginPath(); g.ellipse(mx,y,r*1.6,r*0.42,-0.32,0,Math.PI*2); g.stroke();
+    }
+    g.globalCompositeOperation='source-over';
+    let disc=g.createRadialGradient(mx-r*0.35,y-r*0.35,r*0.1,mx,y,r);
+    disc.addColorStop(0,'#ffffff');
+    disc.addColorStop(0.45,colMain);
+    disc.addColorStop(1,'rgba(60,80,110,1)');
+    g.fillStyle=disc; g.beginPath(); g.arc(mx,y,r,0,Math.PI*2); g.fill();
+    g.save(); g.beginPath(); g.arc(mx,y,r,0,Math.PI*2); g.clip();
+    for(let i=0;i<8;i++){
+      const a=h01(i*7.3+r)*Math.PI*2, rr=h01(i*3.1+r)*r*0.8;
+      g.fillStyle='rgba(30,40,60,0.12)';
+      g.beginPath(); g.arc(mx+Math.cos(a)*rr,y+Math.sin(a)*rr,r*(0.06+h01(i*9.7)*0.12),0,Math.PI*2); g.fill();
+    }
+    g.fillStyle='rgba(8,12,24,0.34)';
+    g.beginPath(); g.arc(mx+r*0.74,y+r*0.16,r*1.04,0,Math.PI*2); g.fill();
+    g.restore();
+  }
+}
+function drawSky(){
+  const W=skyCanvas.width,H=skyCanvas.height,g=skyCanvas.getContext('2d');
+  g.globalCompositeOperation='source-over';
+  let sg=g.createLinearGradient(0,0,0,512);
+  sg.addColorStop(0,M.zen); sg.addColorStop(0.6,M.mid); sg.addColorStop(1,M.hor);
+  g.fillStyle=sg; g.fillRect(0,0,W,512);
+  let hg=g.createLinearGradient(0,490,0,560);
+  hg.addColorStop(0,M.hor); hg.addColorStop(1,M.fog);   // meets the fog haze exactly
+  g.fillStyle=hg; g.fillRect(0,490,W,70);
+  let bg=g.createLinearGradient(0,560,0,H);
+  bg.addColorStop(0,M.fog); bg.addColorStop(1,'#020308');
+  g.fillStyle=bg; g.fillRect(0,560,W,H-560);
+  // nebula blobs (wrap-duplicated so the dome seam is invisible)
+  g.globalCompositeOperation='lighter';
+  for(let i=0;i<26;i++){
+    const x=Math.random()*W, y=60+Math.random()*360, r=80+Math.random()*240;
+    const col=new THREE.Color(M.nebula[i%3]);
+    const a=0.05+Math.random()*0.10;
+    for(const ox of [-W,0,W]){
+      const nb=g.createRadialGradient(x+ox,y,0,x+ox,y,r);
+      nb.addColorStop(0,'rgba('+(col.r*255|0)+','+(col.g*255|0)+','+(col.b*255|0)+','+a+')');
+      nb.addColorStop(1,'rgba(0,0,0,0)');
+      g.fillStyle=nb; g.beginPath(); g.arc(x+ox,y,r,0,Math.PI*2); g.fill();
+    }
+  }
+  // aurora curtains (aurora mood) — seam-safe periodic waves
+  if(M.aurora){
+    const ac2=new THREE.Color(M.aurora);
+    for(let b=0;b<3;b++){
+      g.beginPath();
+      for(let x=0;x<=W;x+=32){
+        const y=H*0.30+Math.sin(x*(Math.PI*2*5/W)+b*1.9)*42+b*30;
+        if(x===0)g.moveTo(x,y);else g.lineTo(x,y);
+      }
+      g.strokeStyle='rgba('+(ac2.r*255|0)+','+(ac2.g*255|0)+','+(ac2.b*255|0)+',0.16)';
+      g.lineWidth=44-b*10; g.stroke();
+    }
+  }
+  // stars
+  g.globalCompositeOperation='source-over';
+  const sc=new THREE.Color(M.stars);
+  for(let i=0;i<950;i++){
+    const x=Math.random()*W, y=Math.random()*505, r2=0.5+Math.random()*1.6;
+    const a=0.2+Math.random()*0.75;
+    g.fillStyle='rgba('+(sc.r*255|0)+','+(sc.g*255|0)+','+(sc.b*255|0)+','+a+')';
+    for(const ox of [-W,0,W]){ g.beginPath(); g.arc(x+ox,y,r2,0,Math.PI*2); g.fill(); }
+  }
+  // twin moons low over the flight path (forward = u 0.75; low elevation so
+  // they sit in the top of a 9:16 frame and throw long glitter paths)
+  // two distinct moons, well separated so their discs never intersect
+  // (overlapping discs produced a hard terminator seam) and lifted into the
+  // top of the 9:16 frame so they throw long glitter paths down the ocean
+  drawMoon(g,W*0.655,352,82,M.moonA,true);
+  drawMoon(g,W*0.885,242,37,M.moonB,false);
+  skyTex.needsUpdate=true;
+}
+drawSky();
+const dome=new THREE.Mesh(
+  new THREE.SphereGeometry(1150,36,20),
+  new THREE.MeshBasicMaterial({map:skyTex,side:THREE.BackSide,depthWrite:false,fog:false}));
+scene.add(dome);
+/* moon directions (match the painted moons) — used for ship light + water glints */
+const MOON1=new THREE.Vector3(0.26,0.37,-0.89).normalize();
+const MOON2=new THREE.Vector3(-0.21,0.26,-0.94).normalize();
+
+/* ============================================================
+   ALIEN OCEAN — hand-rolled gerstner-lite shader (kept cheaper
+   than THREE.Water's mirror pass for SwiftShader); the same wave
+   table drives a JS mirror for glow/camera placement.
+   ============================================================ */
+const WAVES=[                      // wavelengths divide CYCLE so a rebase shift can't pop the pattern
+  {dx:0.98,dz:0.20,L:48,  A:0.45,sp:1.0},
+  {dx:-0.39,dz:0.92,L:25, A:0.27,sp:1.05},
+  {dx:0.80,dz:-0.60,L:12.5,A:0.13,sp:1.1},
+  {dx:-0.21,dz:-0.98,L:6.25,A:0.06,sp:1.2},
+].map(w=>{const k=Math.PI*2/w.L;return {dx:w.dx,dz:w.dz,k,w:Math.sqrt(9.81*k)*w.sp,A:w.A};});
+function waveY(x,z,t){
+  let y=0;
+  for(const w of WAVES) y+=w.A*Math.sin(w.k*(w.dx*x+w.dz*z)-w.w*t);
+  return y;
+}
+const WU={
+  uT:{value:0}, uOff:{value:new THREE.Vector2()},
+  uDir:{value:WAVES.map(w=>new THREE.Vector2(w.dx,w.dz))},
+  uK:{value:WAVES.map(w=>w.k)}, uW:{value:WAVES.map(w=>w.w)}, uA:{value:WAVES.map(w=>w.A)},
+  uDeep:{value:MM.deep.clone()}, uShal:{value:MM.shal.clone()}, uSpark:{value:MM.spark.clone()},
+  uZen:{value:MM.mid.clone()}, uHor:{value:MM.hor.clone()},
+  uM1:{value:MOON1}, uM2:{value:MOON2},
+  uMC1:{value:MM.moonA.clone()}, uMC2:{value:MM.moonB.clone()},
+  uBio:{value:M.bio}, uFogCol:{value:MM.fog.clone()}, uFogDen:{value:0.0026},
+};
+const water=(function(){
+  const geo=new THREE.PlaneGeometry(760,920,76,92); geo.rotateX(-Math.PI/2);
+  const mat=new THREE.ShaderMaterial({
+    uniforms:WU, fog:false,
+    vertexShader:`
+      uniform float uT; uniform vec2 uOff;
+      uniform vec2 uDir[4]; uniform float uK[4]; uniform float uW[4]; uniform float uA[4];
+      varying vec3 vWp; varying vec3 vN; varying float vC;
+      void main(){
+        vec2 wp=vec2(position.x,position.z)+uOff;
+        float y=0.0,nx=0.0,nz=0.0,cr=0.0;
+        for(int i=0;i<4;i++){
+          float f=uK[i]*dot(uDir[i],wp)-uW[i]*uT;
+          float S=sin(f),C=cos(f);
+          y+=uA[i]*S;
+          nx+=uDir[i].x*uK[i]*uA[i]*C;
+          nz+=uDir[i].y*uK[i]*uA[i]*C;
+          cr+=(S*0.5+0.5)*uA[i];
+        }
+        vN=normalize(vec3(-nx,1.0,-nz));
+        vC=cr/0.91;
+        vWp=vec3(wp.x,y,wp.y);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position.x,y,position.z,1.0);
+      }`,
+    fragmentShader:`
+      uniform vec3 uDeep,uShal,uSpark,uZen,uHor,uMC1,uMC2,uFogCol;
+      uniform vec3 uM1,uM2;
+      uniform float uBio,uFogDen,uT;
+      varying vec3 vWp; varying vec3 vN; varying float vC;
+      float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+      void main(){
+        vec3 N=normalize(vN);
+        vec3 V=normalize(cameraPosition-vWp);
+        float ndv=max(dot(N,V),0.0);
+        float fres=0.03+0.97*pow(1.0-ndv,5.0);
+        vec3 R=reflect(-V,N); R.y=abs(R.y);
+        vec3 sky=mix(uHor,uZen,pow(clamp(R.y*1.6,0.0,1.0),0.65));
+        float d1=max(dot(R,uM1),0.0),d2=max(dot(R,uM2),0.0);
+        sky+=uMC1*(pow(d1,600.0)*5.0+pow(d1,50.0)*0.45);
+        sky+=uMC2*(pow(d2,600.0)*3.0+pow(d2,50.0)*0.30);
+        vec3 wat=mix(uDeep,uShal,pow(clamp(vC,0.0,1.0),1.7));
+        vec3 col=mix(wat,sky,clamp(fres,0.0,1.0));
+        float tw=hash(floor(vWp.xz*2.3)+vec2(floor(uT*2.5)));
+        col+=uSpark*(step(0.982,tw)*(0.35+0.65*vC)*uBio*1.8);
+        float dist=length(cameraPosition-vWp);
+        float fogF=max(1.0-exp(-uFogDen*uFogDen*dist*dist),smoothstep(180.0,400.0,dist));
+        col=mix(col,uFogCol,clamp(fogF,0.0,1.0));
+        gl_FragColor=vec4(col,1.0);
+      }`
+  });
+  const m=new THREE.Mesh(geo,mat); m.frustumCulled=false; scene.add(m); return m;
+})();
+
+/* ============================================================
+   TERRAIN — recycled heightfield chunks, CPU-baked vertex light
+   + bioluminescent strata / stream / city grid in vertex colors
+   ============================================================ */
+let rebaseOff=0;
+const zOf=sv=>-(sv-rebaseOff);
+const CHUNK=120, NCH=9, GX=56, GZ=16, XW=420;
+const STEP=XW/GX;                       // 7.5 — equals CHUNK/GZ
+const chunks=[];
+const _cTmp=new THREE.Color();
+function bakeChunk(c){
+  const pos=c.geo.attributes.position.array;
+  const H=c.heights;
+  for(let iz=0;iz<=GZ;iz++){
+    const sW=c.s0+iz*(CHUNK/GZ);
+    for(let ix=0;ix<=GX;ix++){
+      const x=-XW/2+ix*STEP, i=iz*(GX+1)+ix;
+      const h=heightAt(x,sW);
+      H[i]=h;
+      pos[i*3]=x; pos[i*3+1]=h; pos[i*3+2]=-iz*(CHUNK/GZ);
+    }
+  }
+  recolorChunk(c);
+  c.geo.attributes.position.needsUpdate=true;
+  c.geo.computeBoundingSphere();
+}
+function recolorChunk(c){
+  const col=c.geo.attributes.color.array;
+  const H=c.heights;
+  const MD=MOON1;
+  for(let iz=0;iz<=GZ;iz++){
+    const sW=c.s0+iz*(CHUNK/GZ), sm=smOf(sW);
+    const wC=wCAt(sm), wT=wTAt(sm);
+    const cx=courseX(sW);
+    for(let ix=0;ix<=GX;ix++){
+      const x=-XW/2+ix*STEP, i=iz*(GX+1)+ix;
+      const h=H[i];
+      // normal from the height grid; sample heightAt across chunk edges so
+      // baked shading is seamless between recycled chunks
+      const hxm=ix>0 ?H[i-1]       :heightAt(x-STEP,sW);
+      const hxp=ix<GX?H[i+1]       :heightAt(x+STEP,sW);
+      const hzm=iz>0 ?H[i-(GX+1)]  :heightAt(x,sW-CHUNK/GZ);
+      const hzp=iz<GZ?H[i+(GX+1)]  :heightAt(x,sW+CHUNK/GZ);
+      let nx=-(hxp-hxm)/(2*STEP), nzc=(hzp-hzm)/(2*STEP), ny=1;
+      const nl=1/Math.sqrt(nx*nx+ny*ny+nzc*nzc); nx*=nl; ny*=nl; nzc*=nl;
+      const lam=Math.max(0,nx*MD.x+ny*MD.y+nzc*MD.z);
+      const li=0.16+0.84*lam;
+      let r=mix(MM.rockD.r,MM.rockL.r,li), g=mix(MM.rockD.g,MM.rockL.g,li), b=mix(MM.rockD.b,MM.rockL.b,li);
+      const dx=x-cx, adx=Math.abs(dx);
+      if(wC>0.003){
+        // glowing strata veins on steep canyon walls
+        const steep=clamp((1-ny)*2.4,0,1);
+        const band=0.5+0.5*Math.sin(h*0.55+2.4*nsm(x*0.07+31,sW,0.07));
+        const vein=s01((band-0.74)/0.22)*steep*wC;
+        r+=MM.bioA.r*vein*1.7; g+=MM.bioA.g*vein*1.7; b+=MM.bioA.b*vein*1.7;
+        // bioluminescent stream down the canyon floor
+        const st=Math.exp(-dx*dx/9)*wC;
+        r+=MM.bioB.r*st*1.25; g+=MM.bioB.g*st*1.25; b+=MM.bioB.b*st*1.25;
+      }
+      if(wT>0.003){
+        // neon street grid on the city plain (18.75 divides CYCLE — loop-safe)
+        const mx=((dx%15)+15)%15, lx=Math.min(mx,15-mx);
+        const ms=sm%18.75, ls=Math.min(ms,18.75-ms);
+        const line=Math.max(0,1-lx/1.0)+Math.max(0,1-ls/1.0);
+        const blvd=Math.exp(-Math.pow(adx-13,2)/3);
+        const gl=(line*0.5+blvd*1.5)*wT;
+        r+=MM.grid.r*gl; g+=MM.grid.g*gl; b+=MM.grid.b*gl;
+      }
+      col[i*3]=Math.min(r,1.8); col[i*3+1]=Math.min(g,1.8); col[i*3+2]=Math.min(b,1.8);
+    }
+  }
+  c.geo.attributes.color.needsUpdate=true;
+}
+{
+  // shared index buffer
+  const idx=[];
+  for(let iz=0;iz<GZ;iz++)for(let ix=0;ix<GX;ix++){
+    const a=iz*(GX+1)+ix, b=(iz+1)*(GX+1)+ix, c2=(iz+1)*(GX+1)+ix+1, d=iz*(GX+1)+ix+1;
+    idx.push(a,b,d,b,c2,d);
+  }
+  const terraMat=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide});
+  const base=Math.floor((40-90)/CHUNK)*CHUNK;
+  for(let i=0;i<NCH;i++){
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array((GX+1)*(GZ+1)*3),3));
+    geo.setAttribute('color',new THREE.BufferAttribute(new Float32Array((GX+1)*(GZ+1)*3),3));
+    geo.setIndex(idx);
+    const c={geo,heights:new Float32Array((GX+1)*(GZ+1)),s0:base+i*CHUNK,mesh:null};
+    c.mesh=new THREE.Mesh(geo,terraMat);
+    bakeChunk(c);
+    c.mesh.position.z=zOf(c.s0);
+    scene.add(c.mesh); chunks.push(c);
+  }
+}
+
+/* ============================================================
+   NEON CITY — instanced emissive towers + aerial light streams
+   ============================================================ */
+const ROWS=80, ROW_SP=18.75, ROW0=3220, LANES=[-77,-62,-47,-32,-17,17,32,47,62,77];
+const towerTex=(function(){
+  const c=document.createElement('canvas'); c.width=128; c.height=256;
+  const g=c.getContext('2d');
+  g.fillStyle='#07090f'; g.fillRect(0,0,128,256);
+  for(let ix=0;ix<8;ix++)for(let iy=0;iy<18;iy++){
+    if(Math.random()<0.62){
+      const b=0.15+Math.pow(Math.random(),1.5)*0.85;
+      g.fillStyle='rgba(255,255,255,'+b.toFixed(2)+')';
+      g.fillRect(8+ix*15,12+iy*13,8,6);
+    }
+  }
+  const sg=g.createLinearGradient(0,236,0,256);
+  sg.addColorStop(0,'rgba(255,255,255,0)'); sg.addColorStop(1,'rgba(255,255,255,0.35)');
+  g.fillStyle=sg; g.fillRect(0,236,128,20);
+  return new THREE.CanvasTexture(c);
+})();
+const towers=new THREE.InstancedMesh(
+  new THREE.BoxGeometry(1,1,1),
+  new THREE.MeshBasicMaterial({map:towerTex}),
+  ROWS*LANES.length);
+towers.frustumCulled=false;
+if(towers.instanceMatrix.setUsage)towers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(towers);
+const rowS=new Float64Array(ROWS);
+const DM=new THREE.Object3D();
+function yawAt(sv){ return Math.atan2(-(xAt(sv+2)-xAt(sv-2))/4,1); }
+function rebuildRow(i){
+  const sR=rowS[i];
+  const key=Math.round(smOf(sR)/ROW_SP);
+  const yw=yawAt(sR), cx=courseX(sR);
+  const spire=h01(key*3.13)<0.06;
+  for(let j=0;j<LANES.length;j++){
+    const id=i*LANES.length+j;
+    const hh=h01(key*13.7+j*5.31);
+    if(hh<0.34&&!(spire&&j===(key%10))){          // empty lot
+      DM.position.set(0,-300,zOf(sR)); DM.scale.set(0.001,0.001,0.001); DM.rotation.set(0,0,0);
+      DM.updateMatrix(); towers.setMatrixAt(id,DM.matrix);
+      continue;
+    }
+    let hgt=11+34*Math.pow(h01(key*7.7+j*2.9),2);
+    if(spire&&j===(key%10))hgt=62;
+    const w=4.5+4*h01(key*5.1+j*8.3), d=5+4.5*h01(key*2.3+j*4.7);
+    const x=cx+LANES[j]+(h01(key*9.1+j*1.7)-0.5)*4;
+    const baseY=heightAt(x,sR)-0.5;
+    DM.position.set(x,baseY+hgt/2,zOf(sR));
+    DM.rotation.set(0,yw,0);
+    DM.scale.set(w,hgt,d);
+    DM.updateMatrix(); towers.setMatrixAt(id,DM.matrix);
+    _cTmp.copy(MM.neon[Math.floor(h01(key*1.9+j*3.3)*3.99)]).multiplyScalar(0.6+0.6*h01(key*6.1+j*7.9));
+    towers.setColorAt(id,_cTmp);
+  }
+}
+function rebuildAllRows(){
+  for(let i=0;i<ROWS;i++)rebuildRow(i);
+  towers.instanceMatrix.needsUpdate=true;
+  if(towers.instanceColor)towers.instanceColor.needsUpdate=true;
+}
+for(let i=0;i<ROWS;i++)rowS[i]=ROW0+i*ROW_SP;
+rebuildAllRows();
+
+/* aerial light streams above the boulevards */
+const STREAMS=[];
+{
+  const geo=new THREE.BoxGeometry(0.3,0.3,11);
+  for(let m2=0;m2<2;m2++){
+    const inst=new THREE.InstancedMesh(geo,
+      new THREE.MeshBasicMaterial({color:MM.neon[m2===0?0:2],blending:THREE.AdditiveBlending,
+        transparent:true,opacity:0.85,depthWrite:false}),56);
+    inst.frustumCulled=false;
+    if(inst.instanceMatrix.setUsage)inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const lanes=[];
+    for(let i=0;i<56;i++)lanes.push({
+      lane:(h01(i*3.7+m2*53)<0.5?-1:1)*(12+70*h01(i*7.1+m2*11)),
+      hgt:15+22*h01(i*5.3+m2*29),
+      sp:(35+60*h01(i*2.9+m2*17))*(m2===0?1:-1),
+      ph:h01(i*9.7+m2*7)*720});
+    inst.userData=lanes; scene.add(inst); STREAMS.push(inst);
+  }
+}
+function updateStreams(){
+  for(const inst of STREAMS){
+    const lanes=inst.userData;
+    for(let i=0;i<lanes.length;i++){
+      const L=lanes[i];
+      let rel=((L.ph+L.sp*elapsed)%720+720)%720;
+      const sw=s-40+rel;
+      const w=wTAt(smOf(sw));
+      if(w<0.3){
+        DM.position.set(0,-300,0); DM.scale.set(0.001,0.001,0.001); DM.rotation.set(0,0,0);
+      }else{
+        DM.position.set(courseX(sw)+L.lane,L.hgt,zOf(sw));
+        DM.rotation.set(0,yawAt(sw),0);
+        DM.scale.set(1,1,1);
+      }
+      DM.updateMatrix(); inst.setMatrixAt(i,DM.matrix);
+    }
+    inst.instanceMatrix.needsUpdate=true;
+  }
+}
+
+/* ============================================================
+   THE SHIP — procedural sleek dart (nose toward -Z)
+   ============================================================ */
+const hemiRef=new THREE.HemisphereLight(MM.hemiS.getHex(),MM.hemiG.getHex(),0.65);
+scene.add(hemiRef);
+const moonL=new THREE.DirectionalLight(MM.moonLight.getHex(),1.15);
+scene.add(moonL); scene.add(moonL.target);
+const ship=new THREE.Group(); ship.rotation.order='YXZ'; scene.add(ship);
+const hullMat=new THREE.MeshStandardMaterial({color:0x3a4350,metalness:0.85,roughness:0.34});
+const darkMat=new THREE.MeshStandardMaterial({color:0x161c28,metalness:0.7,roughness:0.5});
+const glassMat=new THREE.MeshStandardMaterial({color:0x0c1320,metalness:0.9,roughness:0.12,
+  emissive:MM.engine.getHex(),emissiveIntensity:0.25});
+const accMat=new THREE.MeshBasicMaterial({color:MM.engine.getHex(),blending:THREE.AdditiveBlending,
+  transparent:true,opacity:0.9,depthWrite:false,fog:false});
+const engMat=new THREE.MeshBasicMaterial({color:MM.engine.getHex(),blending:THREE.AdditiveBlending,
+  transparent:true,opacity:1.0,depthWrite:false,fog:false,side:THREE.DoubleSide});
+function bar(ax,ay,az,bx,by,bz,t,mat){
+  const a=new THREE.Vector3(ax,ay,az), b=new THREE.Vector3(bx,by,bz);
+  const v=new THREE.Vector3().subVectors(b,a);
+  const m=new THREE.Mesh(new THREE.BoxGeometry(t,t,v.length()),mat);
+  m.position.copy(a).addScaledVector(v,0.5);
+  m.lookAt(b);   // ship group is at the origin during build, so local == world
+  return m;
+}
+{
+  const nose=new THREE.Mesh(new THREE.ConeGeometry(0.78,5.2,10),hullMat);
+  nose.geometry.rotateX(-Math.PI/2); nose.geometry.translate(0,0,-2.4); nose.geometry.scale(1,0.5,1);
+  ship.add(nose);
+  const tail=new THREE.Mesh(new THREE.ConeGeometry(0.78,2.6,10),hullMat);
+  tail.geometry.rotateX(Math.PI/2); tail.geometry.translate(0,0,1.0); tail.geometry.scale(1,0.5,1);
+  ship.add(tail);
+  const canopy=new THREE.Mesh(new THREE.SphereGeometry(0.46,10,8),glassMat);
+  canopy.scale.set(1,0.6,2.0); canopy.position.set(0,0.34,-1.7); ship.add(canopy);
+  // delta wings (both in one geometry)
+  const wg=new THREE.BufferGeometry();
+  wg.setAttribute('position',new THREE.BufferAttribute(new Float32Array([
+     0.5,0.02,-0.8,   0.62,0.02,1.7,  4.0,-0.12,2.1,
+    -0.5,0.02,-0.8,  -4.0,-0.12,2.1, -0.62,0.02,1.7,
+  ]),3));
+  wg.computeVertexNormals();
+  const wings=new THREE.Mesh(wg,new THREE.MeshStandardMaterial({color:0x2a3342,metalness:0.8,roughness:0.4,side:THREE.DoubleSide}));
+  ship.add(wings);
+  // dorsal fin
+  const fg=new THREE.BufferGeometry();
+  fg.setAttribute('position',new THREE.BufferAttribute(new Float32Array([
+    0,0.25,0.9,  0,1.45,2.05,  0,0.3,2.2,
+  ]),3));
+  fg.computeVertexNormals();
+  ship.add(new THREE.Mesh(fg,new THREE.MeshStandardMaterial({color:0x2a3342,metalness:0.8,roughness:0.4,side:THREE.DoubleSide})));
+  // glowing leading edges + spine
+  ship.add(bar(0.5,0.06,-0.8, 4.0,-0.06,2.1,0.07,accMat));
+  ship.add(bar(-0.5,0.06,-0.8,-4.0,-0.06,2.1,0.07,accMat));
+  ship.add(bar(0,0.2,-2.9, 0,0.24,2.0,0.05,accMat));
+  // engines: center + two nacelles, glow discs face backwards
+  const housing=new THREE.Mesh(new THREE.CylinderGeometry(0.34,0.46,1.0,10),darkMat);
+  housing.geometry.rotateX(Math.PI/2); housing.position.set(0,0,1.9); ship.add(housing);
+  const disc=new THREE.Mesh(new THREE.CircleGeometry(0.34,16),engMat);
+  disc.position.set(0,0,2.32); disc.rotation.y=Math.PI; ship.add(disc);
+  for(const sde of [-1,1]){
+    const nac=new THREE.Mesh(new THREE.CylinderGeometry(0.16,0.22,0.9,8),darkMat);
+    nac.geometry.rotateX(Math.PI/2); nac.position.set(sde*0.92,-0.04,1.55); ship.add(nac);
+    const nd=new THREE.Mesh(new THREE.CircleGeometry(0.15,12),engMat);
+    nd.position.set(sde*0.92,-0.04,2.02); nd.rotation.y=Math.PI; ship.add(nd);
+    const tip=new THREE.Sprite(new THREE.SpriteMaterial({map:TEX_GLOW,color:MM.engine.getHex(),
+      blending:THREE.AdditiveBlending,depthWrite:false,fog:false,transparent:true,opacity:0.9}));
+    tip.scale.set(0.55,0.55,1); tip.position.set(sde*4.0,-0.1,2.1); ship.add(tip);
+  }
+}
+const engGlow=new THREE.Sprite(new THREE.SpriteMaterial({map:TEX_GLOW,color:MM.engine.getHex(),
+  blending:THREE.AdditiveBlending,depthWrite:false,fog:false,transparent:true,opacity:0.95}));
+engGlow.position.set(0,0,2.6); ship.add(engGlow);
+const engL=new THREE.PointLight(MM.engine.getHex(),1.3,16,2);
+engL.position.set(0,0.3,2.8); ship.add(engL);
+
+/* ground-effect glow under the ship when very low */
+const gfx=new THREE.Mesh(new THREE.PlaneGeometry(1,1),
+  new THREE.MeshBasicMaterial({map:TEX_SOFT,color:MM.engine.getHex(),blending:THREE.AdditiveBlending,
+    transparent:true,opacity:0,depthWrite:false,fog:false}));
+gfx.rotation.x=-Math.PI/2; scene.add(gfx);
+
+/* ============================================================
+   ION TRAIL + AMBIENT MOTES (Points with radial sprite maps)
+   ============================================================ */
+const TRAIL_N=240;
+const trail={cursor:0,emit:0,count:0};
+{
+  trail.pos=new Float32Array(TRAIL_N*3); trail.col=new Float32Array(TRAIL_N*3);
+  trail.vel=new Float32Array(TRAIL_N*3); trail.life=new Float32Array(TRAIL_N);
+  for(let i=0;i<TRAIL_N;i++)trail.pos[i*3+1]=-9999;
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(trail.pos,3));
+  g.setAttribute('color',new THREE.BufferAttribute(trail.col,3));
+  trail.pts=new THREE.Points(g,new THREE.PointsMaterial({size:1.5,map:TEX_SOFT,vertexColors:true,
+    sizeAttenuation:true,transparent:true,opacity:0.9,blending:THREE.AdditiveBlending,depthWrite:false,fog:false}));
+  trail.pts.frustumCulled=false; scene.add(trail.pts);
+}
+const _tv=new THREE.Vector3();
+function emitTrail(ox,oy,oz,boost){
+  const i=trail.cursor; trail.cursor=(trail.cursor+1)%TRAIL_N; trail.count++;
+  _tv.set(ox,oy,oz); ship.localToWorld(_tv);
+  const j=trail.count;
+  trail.pos[i*3]=_tv.x+(h01(j*3.1)-0.5)*0.3;
+  trail.pos[i*3+1]=_tv.y+(h01(j*5.7)-0.5)*0.3;
+  trail.pos[i*3+2]=_tv.z;
+  trail.vel[i*3]=(h01(j*7.3)-0.5)*1.6;
+  trail.vel[i*3+1]=-0.5+(h01(j*1.9)-0.5)*1.2;
+  trail.vel[i*3+2]=2.5;
+  trail.life[i]=1.4;
+  const k=(1.2+0.8*boost);
+  trail.col[i*3]=Math.min(MM.trail.r*k+0.25,1.8);
+  trail.col[i*3+1]=Math.min(MM.trail.g*k+0.25,1.8);
+  trail.col[i*3+2]=Math.min(MM.trail.b*k+0.25,1.8);
+}
+function stepTrail(dt){
+  const dk=Math.exp(-2.2*dt);
+  for(let i=0;i<TRAIL_N;i++){
+    if(trail.life[i]<=0)continue;
+    trail.life[i]-=dt;
+    if(trail.life[i]<=0){trail.pos[i*3+1]=-9999;continue;}
+    trail.pos[i*3]+=trail.vel[i*3]*dt;
+    trail.pos[i*3+1]+=trail.vel[i*3+1]*dt;
+    trail.pos[i*3+2]+=trail.vel[i*3+2]*dt;
+    trail.col[i*3]*=dk; trail.col[i*3+1]*=dk; trail.col[i*3+2]*=dk;
+  }
+  trail.pts.geometry.attributes.position.needsUpdate=true;
+  trail.pts.geometry.attributes.color.needsUpdate=true;
+}
+
+const MOTE_N=360;
+const motes={spawned:0};
+{
+  motes.pos=new Float32Array(MOTE_N*3); motes.col=new Float32Array(MOTE_N*3);
+  motes.ph=new Float32Array(MOTE_N);
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(motes.pos,3));
+  g.setAttribute('color',new THREE.BufferAttribute(motes.col,3));
+  motes.pts=new THREE.Points(g,new THREE.PointsMaterial({size:0.9,map:TEX_SOFT,vertexColors:true,
+    sizeAttenuation:true,transparent:true,opacity:0.6,blending:THREE.AdditiveBlending,depthWrite:false,fog:false}));
+  motes.pts.frustumCulled=false; scene.add(motes.pts);
+}
+function respawnMote(i){
+  const c=++motes.spawned;
+  const sw=s+40+580*h01(c*1.7);
+  const x=xAt(sw)+(h01(c*3.9)-0.5)*170;
+  const ground=Math.max(heightAt(x,sw),0);
+  motes.pos[i*3]=x;
+  motes.pos[i*3+1]=ground+0.6+Math.pow(h01(c*7.1),2)*22;
+  motes.pos[i*3+2]=zOf(sw);
+  motes.ph[i]=h01(c*9.3)*Math.PI*2;
+  const sm=smOf(sw), wO=wOAt(sm), wC=wCAt(sm), wT=wTAt(sm);
+  const cc=_cTmp;
+  cc.setRGB(0,0,0);
+  cc.r+=MM.spark.r*wO+MM.bioA.r*wC; cc.g+=MM.spark.g*wO+MM.bioA.g*wC; cc.b+=MM.spark.b*wO+MM.bioA.b*wC;
+  const nc=MM.neon[i%4];
+  cc.r+=nc.r*wT*0.8; cc.g+=nc.g*wT*0.8; cc.b+=nc.b*wT*0.8;
+  const dim=0.35+0.65*h01(c*4.3);
+  motes.col[i*3]=cc.r*dim; motes.col[i*3+1]=cc.g*dim; motes.col[i*3+2]=cc.b*dim;
+}
+function stepMotes(dt){
+  const zShip=zOf(s);
+  let colDirty=false;
+  for(let i=0;i<MOTE_N;i++){
+    motes.pos[i*3+1]+=Math.sin(elapsed*0.8+motes.ph[i])*0.7*dt;
+    motes.pos[i*3]+=Math.cos(elapsed*0.6+motes.ph[i]*2)*0.5*dt;
+    const z=motes.pos[i*3+2];
+    if(z>zShip+40||z<zShip-660){respawnMote(i);colDirty=true;}
+  }
+  motes.pts.geometry.attributes.position.needsUpdate=true;
+  if(colDirty)motes.pts.geometry.attributes.color.needsUpdate=true;
+}
+
+/* ============================================================
+   IN-CANVAS COCKPIT HUD + BRAND (DOM overlays are not captured)
+   ============================================================ */
+const hudCanvas=document.createElement('canvas'); hudCanvas.width=512; hudCanvas.height=128;
+const hudTex=new THREE.CanvasTexture(hudCanvas);
+let hudPlane=null;
+if(SHOW_IHUD){
+  hudPlane=new THREE.Mesh(new THREE.PlaneGeometry(1.0,0.25),
+    new THREE.MeshBasicMaterial({map:hudTex,transparent:true,depthTest:false,depthWrite:false,fog:false}));
+  hudPlane.renderOrder=20; hudPlane.position.set(0,-0.76,-2); camera.add(hudPlane);
+}
+function sectorName(){
+  if(wT>wO&&wT>wC)return 'NEON SPRAWL';
+  if(wC>wO)return 'BIOLUME CANYON';
+  return 'OPEN SEA';
+}
+function drawHUD(vel,alt2,thr2){
+  const g=hudCanvas.getContext('2d');
+  g.clearRect(0,0,512,128);
+  g.fillStyle='rgba(4,8,16,0.52)'; g.fillRect(8,20,496,90);
+  g.globalAlpha=0.45; g.strokeStyle=M.hud; g.strokeRect(8.5,20.5,495,89); g.globalAlpha=1;
+  g.textBaseline='alphabetic'; g.textAlign='left';
+  g.fillStyle='rgba(160,175,205,0.85)';
+  g.font='500 17px Inter, Arial, sans-serif';
+  g.fillText('V E L',30,48); g.fillText('A L T',208,48);
+  g.fillStyle=M.hud; g.font='600 42px Inter, Arial, sans-serif';
+  g.fillText(String(vel),30,92);
+  const vw=g.measureText(String(vel)).width;
+  g.fillText(String(alt2),208,92);
+  g.font='500 15px Inter, Arial, sans-serif';
+  g.fillStyle='rgba(160,175,205,0.7)';
+  g.fillText('u/s',30+vw+10,92);
+  g.textAlign='right'; g.fillStyle=M.hud; g.font='600 22px Inter, Arial, sans-serif';
+  g.fillText(sectorName(),482,56);
+  g.fillStyle='rgba(120,135,165,0.5)'; g.fillRect(330,72,152,7);
+  g.fillStyle=M.hud; g.fillRect(330,72,152*clamp(thr2,0,1),7);
+  hudTex.needsUpdate=true;
+}
+if(BRAND){
+  const bc=document.createElement('canvas'); bc.width=1024; bc.height=128;
+  const g=bc.getContext('2d');
+  g.font='600 76px "Cormorant Garamond", Georgia, serif';
+  g.textBaseline='middle'; g.textAlign='center';
+  const text=BRAND.toUpperCase();
+  let widths=0; const sp=18;
+  for(const ch of text)widths+=g.measureText(ch).width+sp;
+  let x=512-widths/2;
+  g.shadowColor='rgba(255,196,107,0.55)'; g.shadowBlur=22;
+  g.fillStyle='rgba(255,222,170,0.92)';
+  for(const ch of text){
+    const w=g.measureText(ch).width;
+    g.fillText(ch,x+w/2,70); x+=w+sp;
+  }
+  const bt=new THREE.CanvasTexture(bc);
+  const bp=new THREE.Mesh(new THREE.PlaneGeometry(1.06,0.1325),
+    new THREE.MeshBasicMaterial({map:bt,transparent:true,depthTest:false,depthWrite:false,fog:false}));
+  bp.renderOrder=21; bp.position.set(0,-0.95,-2);
+  camera.add(bp);
+}
+
+/* ============================================================
+   FLIGHT STATE + CAMERA DIRECTOR
+   ============================================================ */
+let elapsed=0, s=40, prevSm=smOf(40);
+let shipY=3.4, roll=0, pitch=0, yaw=0, alt=3.4, kick=0;
+let wO=1,wC=0,wT=0, thr=0.5, boostK=0;
+let proxCool=0, lowCool=0, beatT=0, hudT=99;
+const camPos=new THREE.Vector3(), camLook=new THREE.Vector3();
+const _cp=new THREE.Vector3(), _cl=new THREE.Vector3(), _cf=new THREE.Vector3();
+let camInit=false;
+const WPTS=[{p:1560,side:1},{p:2050,side:1},{p:2480,side:-1},{p:3320,side:1},{p:3900,side:-1},{p:4350,side:1}];
+function crossed(a,b,p){ return (a<p&&p<=b)||(a>b&&(p>a||p<=b)); }
+for(let i=0;i<MOTE_N;i++)respawnMote(i);   // now that flight state exists
+
+function rebase(){
+  rebaseOff+=CYCLE;
+  for(const c of chunks)c.mesh.position.z=zOf(c.s0);
+  rebuildAllRows();
+  for(let i=0;i<TRAIL_N;i++)if(trail.life[i]>0)trail.pos[i*3+2]+=CYCLE;
+  for(let i=0;i<MOTE_N;i++)motes.pos[i*3+2]+=CYCLE;
+  camPos.z+=CYCLE; camLook.z+=CYCLE;
+}
+
+function updateCamera(dt){
+  const f=_cf.set(-Math.sin(yaw),0,-Math.cos(yaw));
+  const rx=Math.cos(yaw), rz=-Math.sin(yaw);
+  const lim=11.0+90*wO;
+  let rollCam=0;
+  if(camKey==='wing'){
+    // trailing just off the right wingtip — ship sits lower-center in 9:16
+    const sC=s-7.5;
+    _cp.set(xAt(sC)+rx*2.2,shipY+1.6,zOf(sC)+rz*2.2);
+    _cl.copy(ship.position).addScaledVector(f,18); _cl.y-=1.2;
+    rollCam=roll*0.55;
+  }else if(camKey==='belly'){
+    const sC=s-6.5;
+    const surfC=Math.max(heightAt(xAt(sC),sC),0);
+    _cp.set(xAt(sC),Math.max(surfC+1.05,shipY-2.0),zOf(sC));
+    _cl.copy(ship.position).addScaledVector(f,9); _cl.y+=0.6;
+    rollCam=roll*0.78;
+  }else{ // chase — pulls wide on banks
+    const back=11+Math.abs(roll)*7+boostK*4;
+    const sC=s-back;
+    const lat=-Math.sign(roll)*Math.min(Math.abs(roll)*6,4.2);
+    _cp.set(xAt(sC)+rx*lat,shipY+2.7+Math.abs(roll)*1.3,zOf(sC)+rz*lat);
+    _cl.copy(ship.position).addScaledVector(f,18);
+    rollCam=roll*0.34;
+  }
+  // keep the lens inside the canyon / boulevard
+  const sCam=rebaseOff-_cp.z;
+  const rel=clamp(_cp.x-courseX(sCam),-lim,lim);
+  _cp.x=courseX(sCam)+rel;
+  if(!camInit){camPos.copy(_cp);camLook.copy(_cl);camInit=true;}
+  const kp=1-Math.exp(-4.2*dt), kl=1-Math.exp(-5.2*dt);
+  camPos.lerp(_cp,kp); camLook.lerp(_cl,kl);
+  // never sink into terrain or sea
+  const sP=rebaseOff-camPos.z;
+  const floorY=Math.max(heightAt(camPos.x,sP),-0.2)+1.0;
+  if(camPos.y<floorY)camPos.y=floorY;
+  // low-altitude shake (deterministic)
+  let sx=0,sy=0;
+  if(alt<2.6){const amp=(2.6-alt)*0.022;
+    sy=Math.sin(elapsed*23.7)*amp; sx=Math.sin(elapsed*19.3+1.7)*amp*0.7;}
+  camera.position.set(camPos.x+sx,camPos.y+sy,camPos.z);
+  camera.lookAt(camLook);
+  camera.rotateZ(rollCam+0.015*Math.sin(elapsed*0.5)+kick*0.4*Math.sin(elapsed*27));
+  const fovT=clamp(58+6*(speedFac-1)+9*boostK,56.5,74);
+  if(Math.abs(camera.fov-fovT)>0.01){
+    camera.fov+=(fovT-camera.fov)*(1-Math.exp(-2.5*dt));
+    camera.updateProjectionMatrix();
+  }
+}
+
+/* ============================================================
+   SIMULATION — all per-frame work lives here (fixedstep-safe;
+   sim time = accumulated elapsed only)
+   ============================================================ */
+function advanceSim(dt){
+  const smPrev=prevSm;
+  const b0=boostAt(smOf(s));
+  boostK+=(b0-boostK)*(1-Math.exp(-3*dt));
+  const v=BASE_SPEED*speedFac*(1+0.22*boostK);
+  s+=v*dt;
+  const sm=smOf(s); prevSm=sm;
+  wO=wOAt(sm); wC=wCAt(sm); wT=wTAt(sm);
+  // shift the world back one cycle while deep in the canyon (water hidden,
+  // wave phases cycle-periodic) so an infinite flight never loses precision
+  if(s-rebaseOff>CYCLE&&wC>0.9)rebase();
+
+  // --- ship pose along the course ---
+  const xs=xAt(s);
+  const hTer=heightAt(xs,s);
+  const surfRef=Math.max(hTer,0);
+  const hover=wO*3.1+wC*4.6+wT*7.5+hoverBias(sm);
+  const bob=wO*(0.3*Math.sin(elapsed*1.7)+0.15*Math.sin(elapsed*0.9+2));
+  const targetY=surfRef+hover+bob+waveY(xs,zOf(s),elapsed)*0.4*wO;
+  shipY+=(targetY-shipY)*(1-Math.exp(-2.4*dt));
+  alt=shipY-surfRef;
+  const hF=2.5, xm=xAt(s-hF), xp=xAt(s+hF);
+  const dxds=(xp-xm)/(2*hF), d2x=(xp-2*xs+xm)/(hF*hF);
+  yaw=Math.atan2(-dxds,1);
+  const rollT=clamp(-d2x*v*4.2,-0.66,0.66);
+  roll+=(rollT-roll)*(1-Math.exp(-3.2*dt));
+  const pitchT=clamp((targetY-shipY)*0.35,-0.3,0.3)-0.02;
+  pitch+=(pitchT-pitch)*(1-Math.exp(-3*dt));
+  ship.position.set(xs,shipY,zOf(s));
+  ship.rotation.set(pitch,yaw,roll);
+  ship.updateMatrixWorld(true);
+
+  // throttle drives engine audio + glow
+  thr=clamp(0.45+0.3*(speedFac-1)+0.5*boostK+0.15*(1-clamp(alt/6,0,1)),0.05,1);
+  const flick=0.9+0.1*Math.sin(elapsed*37)+0.05*Math.sin(elapsed*61+1.3);
+  engGlow.scale.set((2.0+1.0*thr)*flick,(2.0+1.0*thr)*flick,1);
+  engL.intensity=1.0+0.8*thr*flick;
+
+  // ground-effect glow when very low
+  let gy=hTer+0.22;
+  if(wO>0.05)gy=Math.max(gy,waveY(xs,zOf(s),elapsed)+0.25);
+  gfx.position.set(xs,gy,zOf(s)+1.2);
+  const gk=clamp(1-(alt-1.1)/5.5,0,1);
+  gfx.material.opacity=0.8*gk*gk;
+  const gs=7+alt*1.4;
+  gfx.scale.set(gs,gs*0.8,1);
+
+  // trail emission
+  trail.emit+=dt;
+  while(trail.emit>0.024){
+    trail.emit-=0.024;
+    emitTrail(0,0,2.5,boostK);
+    if(trail.count%2===0)emitTrail(0.92,-0.04,2.1,boostK);
+    else emitTrail(-0.92,-0.04,2.1,boostK);
+  }
+  stepTrail(dt);
+  stepMotes(dt);
+  updateStreams();
+
+  // --- world recycling ---
+  for(const c of chunks){
+    if(s-(c.s0+CHUNK)>75){
+      c.s0+=NCH*CHUNK;
+      bakeChunk(c);
+      c.mesh.position.z=zOf(c.s0);
+    }
+  }
+  let rowBudget=4;
+  for(let i=0;i<ROWS&&rowBudget>0;i++){
+    if(s-rowS[i]>165){
+      rowS[i]+=CYCLE; rebuildRow(i); rowBudget--;
+      towers.instanceMatrix.needsUpdate=true;
+      if(towers.instanceColor)towers.instanceColor.needsUpdate=true;
+    }
+  }
+
+  // --- choreographed + proximity events ---
+  kick*=Math.exp(-3*dt);
+  for(const w of WPTS){
+    if(crossed(smPrev,sm,w.p)){ kick=0.5; if(ac&&started)whoosh(w.side,1); }
+  }
+  proxCool-=dt; lowCool-=dt;
+  if(proxCool<=0){
+    const hL=heightAt(xs-7,s), hR=heightAt(xs+7,s);
+    if(hL>shipY+0.5){ proxCool=1.7; kick=Math.max(kick,0.35); if(ac&&started)whoosh(-1,0.8); }
+    else if(hR>shipY+0.5){ proxCool=1.7; kick=Math.max(kick,0.35); if(ac&&started)whoosh(1,0.8); }
+  }
+  if(lowCool<=0&&alt<2.0&&wO>0.5){ lowCool=2.4; if(ac&&started)whoosh(0,0.6); }
+
+  // --- audio follows the world ---
+  if(ac&&started){
+    const fk=0.9+0.22*thr;
+    for(let i=0;i<AU.oscs.length;i++)AU.oscs[i].frequency.value=AU.bases[i]*fk;
+    AU.lp.frequency.value=240+1500*thr*thr;
+    AU.engOut.gain.value=0.34+0.36*thr;
+    AU.airG.gain.value=0.02+0.11*thr*thr;
+    AU.washG.gain.value=0.30*wO*(0.75+0.25*Math.sin(elapsed*0.5));
+    AU.sub.frequency.value=30+6*thr;
+    if(wT>0.3){
+      beatT-=dt;
+      if(beatT<=0){ beatT=0.82; cityPulse(wT); }
+    }else beatT=Math.min(beatT,0.2);
+  }
+
+  updateCamera(dt);
+
+  // --- followers (after the camera so they track this frame's pose) ---
+  dome.position.set(camera.position.x,0,camera.position.z);
+  water.position.set(Math.round(camera.position.x/10)*10,0,
+                     Math.round((camera.position.z-330)/10)*10);
+  WU.uOff.value.set(water.position.x,water.position.z);
+  WU.uT.value=elapsed;
+  water.visible=(wO>0.015||wOAt(smOf(s+260))>0.015||wOAt(smOf(s+520))>0.015||wOAt(smOf(s-140))>0.015);
+  moonL.position.copy(ship.position).addScaledVector(MOON1,140);
+  moonL.target.position.copy(ship.position);
+
+  // --- cockpit HUD redraw at ~5 Hz of sim time ---
+  hudT+=dt;
+  if(SHOW_IHUD&&hudT>0.2){
+    hudT=0;
+    drawHUD(Math.round(v*9),Math.max(0,Math.round(alt)),thr);
+  }
+}
+
+function renderFrame(dt){
+  advanceSim(dt);
+  renderer.render(scene,camera);
+}
+
+/* ============================================================
+   UI / START (audio + pre-roll live here)
+   ============================================================ */
+const hud=document.getElementById('hud');
+const npName=document.getElementById('npName');
+function npText(){ npName.textContent=M.label+' · '+camKey+' cam'; }
+npText();
+function applyMood(k){
+  moodKey=k; buildPalette();
+  drawSky();
+  scene.fog.color.copy(MM.fog);
+  WU.uDeep.value.copy(MM.deep); WU.uShal.value.copy(MM.shal); WU.uSpark.value.copy(MM.spark);
+  WU.uZen.value.copy(MM.mid); WU.uHor.value.copy(MM.hor);
+  WU.uMC1.value.copy(MM.moonA); WU.uMC2.value.copy(MM.moonB);
+  WU.uBio.value=M.bio; WU.uFogCol.value.copy(MM.fog);
+  for(const c of chunks)recolorChunk(c);
+  rebuildAllRows();
+  STREAMS[0].material.color.copy(MM.neon[0]); STREAMS[1].material.color.copy(MM.neon[2]);
+  accMat.color.copy(MM.engine); engMat.color.copy(MM.engine);
+  glassMat.emissive.copy(MM.engine);
+  engGlow.material.color.copy(MM.engine); gfx.material.color.copy(MM.engine);
+  engL.color.copy(MM.engine);
+  hemiRef.color.copy(MM.hemiS); hemiRef.groundColor.copy(MM.hemiG);
+  moonL.color.copy(MM.moonLight);
+  if(ac&&AU.pulseOsc)AU.pulseOsc.frequency.value=M.pulse;
+  npText();
+}
+function start(){
+  if(started)return;
+  // pre-roll ~2.2s of sim so frame 1 is already mid-flight (before audio exists)
+  for(let i=0;i<132;i++){ elapsed+=1/60; advanceSim(1/60); }
+  started=true;
+  try{ initAudio(); if(ac&&ac.state==='suspended')ac.resume(); }catch(e){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h')hud.classList.toggle('ghost');
+  else if(k==='1')applyMood('abyss');
+  else if(k==='2')applyMood('ember');
+  else if(k==='3')applyMood('aurora');
+  else if(k==='c'){
+    const order=['wing','belly','chase'];
+    camKey=order[(order.indexOf(camKey)+1)%order.length];
+    npText();
+  }
+});
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+/* ---------- harness hooks ---------- */
+window.__start=start;
+if(PARAMS.get('hud')==='0')hud.style.display='none';
+if(PARAMS.get('autostart')==='1')setTimeout(start,150);
+
+/* ---------- main loop ---------- */
+let last=performance.now();
+window.__tick=(dt)=>{elapsed+=dt;renderFrame(dt);};
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000; last=now;
+  if(dt>0.05)dt=0.05;
+  elapsed+=dt;
+  renderFrame(dt);
+}
+if(!FIXED)animate();
+/* one warm frame so the canvas is never blank pre-start */
+elapsed+=1/120; advanceSim(1/120); renderer.render(scene,camera);
+window.__READY__=true;
+} /* end main() */
+</script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+[
+  {
+    "name": "more-storm-ship-storm-v",
+    "scene": "scenes/storm-sea-ship.html",
+    "params": "mood=storm&cam=ship&seed=601",
+    "seconds": 14,
+    "size": "portrait"
+  },
+  {
+    "name": "more-underwater-school-v",
+    "scene": "scenes/underwater.html",
+    "params": "cam=school&seed=602",
+    "seconds": 14,
+    "size": "portrait"
+  },
+  {
+    "name": "more-solar-tour-v",
+    "scene": "scenes/solar-system.html",
+    "params": "cam=tour&planet=saturn&speed=1.15&seed=603",
+    "seconds": 16,
+    "size": "portrait"
+  },
+  {
+    "name": "more-lorenz-chaos-v",
+    "scene": "scenes/lorenz-attractor.html",
+    "params": "cam=orbit&seed=604",
+    "seconds": 16,
+    "size": "portrait"
+  },
+  {
+    "name": "more-volcano-eruption-v",
+    "scene": "scenes/volcano.html",
+    "params": "t0=15&labels=0&seed=605",
+    "seconds": 14,
+    "size": "portrait"
+  },
+  {
+    "name": "more-rain-window-neon-v",
+    "scene": "scenes/rain-window.html",
+    "params": "palette=neon&density=1.25&cars=1&seed=606",
+    "seconds": 14,
+    "size": "portrait"
+  },
+  {
+    "name": "more-watershed-flow-v",
+    "scene": "scenes/watershed.html",
+    "params": "t0=7&labels=0&seed=607",
+    "seconds": 16,
+    "size": "portrait"
+  },
+  {
+    "name": "more-seed-canopy-v",
+    "scene": "scenes/seed-to-canopy.html",
+    "params": "t0=28&labels=0&seed=608",
+    "seconds": 16,
+    "size": "portrait"
+  },
+  {
+    "name": "more-predator-valley-v",
+    "scene": "scenes/predator-valley.html",
+    "params": "t0=4&labels=0&seed=609",
+    "seconds": 16,
+    "size": "portrait"
+  },
+  {
+    "name": "more-terrarium-village-v",
+    "scene": "scenes/terrarium-world.html",
+    "params": "t0=40&labels=0&speed=1.25&seed=610",
+    "seconds": 16,
+    "size": "portrait"
+  },
+  {
+    "name": "more-tiny-planet-cycle-v",
+    "scene": "scenes/tiny-planet.html",
+    "params": "t0=8&labels=0&speed=1.3&seed=611",
+    "seconds": 16,
+    "size": "portrait"
+  },
+  {
+    "name": "more-oasis-reveal-v",
+    "scene": "scenes/oasis.html",
+    "params": "t0=10&labels=0&seed=612",
+    "seconds": 16,
+    "size": "portrait"
+  }
+]

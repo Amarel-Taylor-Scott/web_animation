@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Traffic Flow Waves</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#05070b}
+  body{font-family:'Inter',sans-serif;color:#edf3ff}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 42%,rgba(30,50,56,.42),rgba(4,5,8,.86) 76%);transition:opacity 1.2s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:600;font-size:clamp(30px,5.8vw,82px);letter-spacing:.26em;text-indent:.26em;background:linear-gradient(180deg,#fff 14%,#7ee6c5 54%,#ffcc66);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 28px rgba(110,230,190,.22))}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:#9bb8b0;letter-spacing:.11em}
+  #boot .start{margin-top:24px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:#7ee6c5;animation:pulse 2.3s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#66758a;white-space:nowrap}
+  #keys span{color:#9fd6c8}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,0,.68) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost"><div id="keys"><span>1 2 3</span>&nbsp;ring / freeway / heatmap&nbsp;&nbsp;|&nbsp;&nbsp;<span>B</span>&nbsp;brake wave&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span>&nbsp;hide</div></div>
+<div id="boot">
+  <h1>TRAFFIC&nbsp;WAVES</h1>
+  <div class="sub">a single brake tap can travel backward through traffic like a shock wave</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+<script>
+/* Params: ?view=ring|freeway|heatmap ?density=.72 ?labels=1 */
+const PARAMS=new URLSearchParams(location.search);
+(function(){const s=PARAMS.get('seed');if(s===null)return;let a=((parseInt(s,10)||1)>>>0);Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};})();
+(function(){const brand=PARAMS.get('brand');if(!brand)return;const b=document.createElement('div');b.textContent=brand;b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;font-family:Cormorant Garamond,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;color:rgba(126,230,197,.5);pointer-events:none;white-space:nowrap;text-shadow:0 0 24px rgba(126,230,197,.3)';document.body.appendChild(b);})();
+function showFatal(title,msg){window.__FATAL__=title;document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#05070b;color:#edf3ff;font-family:Inter,sans-serif">'+title+'<br>'+msg+'</div>';}
+const cv=document.createElement('canvas');document.body.appendChild(cv);const g=cv.getContext('2d');if(!g)showFatal('NO 2D CANVAS','This browser refused a 2D context.');
+let W=0,H=0,DPR=1,view=PARAMS.get('view')||'ring';if(!['ring','freeway','heatmap'].includes(view))view='ring';
+const density=Math.max(.25,Math.min(.95,parseFloat(PARAMS.get('density')||'.72'))),labels=PARAMS.get('labels')!=='0';
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';g.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener('resize',resize);resize();
+const lanes=3,cars=[];for(let l=0;l<lanes;l++){const n=Math.floor(34*density+Math.random()*8);for(let i=0;i<n;i++)cars.push({lane:l,x:i/n+Math.random()*.01,v:.05+.035*Math.random(),target:.08+.025*Math.random(),c:['#7ee6c5','#ffcc66','#8ab4ff','#ff7777'][i%4],brake:0});}
+let brakePulse=0,elapsed=0;
+let ac=null,master=null,started=false,roadGain=null;
+function noiseBuffer(){const len=ac.sampleRate*2,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=Math.random()*2-1;return buf;}
+function initAudio(){ac=new (window.AudioContext||window.webkitAudioContext)();const comp=ac.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=3;comp.connect(ac.destination);master=ac.createGain();master.gain.value=.95;master.connect(comp);const t=ac.currentTime;const n=ac.createBufferSource();n.buffer=noiseBuffer();n.loop=true;const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=520;roadGain=ac.createGain();roadGain.gain.value=.22;n.connect(bp);bp.connect(roadGain);roadGain.connect(master);n.start(t);}
+function brake(){brakePulse=1;if(ac&&started){const t=ac.currentTime;const o=ac.createOscillator();o.type='square';o.frequency.value=260;const gain=ac.createGain();gain.gain.setValueAtTime(.04,t);gain.gain.exponentialRampToValueAtTime(.001,t+.12);o.connect(gain);gain.connect(master);o.start(t);o.stop(t+.13);}}
+function dist(a,b){let d=b-a;if(d<0)d+=1;return d;}
+function step(dt){
+  elapsed+=dt;brakePulse=Math.max(0,brakePulse-dt*.28);
+  for(const car of cars){
+    let nearest=1;
+    for(const other of cars){if(other===car||other.lane!==car.lane)continue;const d=dist(car.x,other.x);if(d>0&&d<nearest)nearest=d;}
+    const safe=.035+density*.025;
+    const slow=Math.max(0,(safe-nearest)/safe);
+    const pulse=Math.exp(-Math.pow(((car.x-.58+elapsed*.05)%1)-.5,2)/.012)*brakePulse;
+    car.brake=Math.max(slow,pulse);
+    car.v+=(car.target*(1-car.brake*.96)-car.v)*dt*2.7;
+    car.x=(car.x+car.v*dt)%1;
+  }
+  if(roadGain)roadGain.gain.value=.22+.58*cars.reduce((a,c)=>a+c.v,0)/cars.length/.1+.2*brakePulse;
+}
+function drawCar(x,y,a,car){
+  g.save();g.translate(x,y);if(view==='ring')g.rotate(a+Math.PI/2);
+  g.fillStyle=car.brake>.5?'#ff5555':car.c;g.fillRect(-8,-4,16,8);g.fillStyle='rgba(255,255,255,.22)';g.fillRect(-2,-3,5,6);g.restore();
+}
+function draw(){
+  g.fillStyle='#05070b';g.fillRect(0,0,W,H);
+  if(view==='ring'||view==='heatmap'){
+    const cx=W*.5,cy=H*.53,R=Math.min(W,H)*.29;
+    for(let l=0;l<lanes;l++){g.strokeStyle='rgba(150,170,185,.25)';g.lineWidth=18;g.beginPath();g.arc(cx,cy,R+l*24,0,7);g.stroke();g.strokeStyle='rgba(255,255,255,.12)';g.lineWidth=1;g.beginPath();g.arc(cx,cy,R+l*24,0,7);g.stroke();}
+    if(view==='heatmap'){g.globalCompositeOperation='lighter';for(const car of cars){const a=car.x*7,Rl=R+car.lane*24,x=cx+Math.cos(a)*Rl,y=cy+Math.sin(a)*Rl;g.fillStyle='rgba(255,80,40,'+(car.brake*.35)+')';g.beginPath();g.arc(x,y,24+car.brake*28,0,7);g.fill();}g.globalCompositeOperation='source-over';}
+    for(const car of cars){const a=car.x*7,Rl=R+car.lane*24,x=cx+Math.cos(a)*Rl,y=cy+Math.sin(a)*Rl;drawCar(x,y,a,car);}
+  }else{
+    for(let l=0;l<lanes;l++){const y=H*(.38+l*.1);g.strokeStyle='rgba(150,170,185,.25)';g.lineWidth=28;g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke();g.strokeStyle='rgba(255,255,255,.15)';g.setLineDash([18,18]);g.beginPath();g.moveTo(0,y-15);g.lineTo(W,y-15);g.stroke();g.setLineDash([]);}
+    for(const car of cars){drawCar(car.x*W,H*(.38+car.lane*.1),0,car);}
+  }
+  if(labels){const avg=cars.reduce((a,c)=>a+c.v,0)/cars.length;const jams=cars.filter(c=>c.brake>.55).length;g.fillStyle='rgba(237,243,255,.9)';g.font='600 '+Math.max(15,W*.018)+'px Inter,sans-serif';g.fillText(view==='heatmap'?'BRAKE SHOCKWAVE HEATMAP':'EMERGENT TRAFFIC WAVES',32,48);g.fillStyle='rgba(180,205,200,.84)';g.font='500 '+Math.max(12,W*.012)+'px Inter,sans-serif';g.fillText('no crash needed: density plus delay creates stop-and-go waves',32,76);g.fillText('density '+density.toFixed(2)+' | average speed '+avg.toFixed(3)+' | braking cars '+jams,32,H-34);}
+}
+let last=performance.now();function loop(now){requestAnimationFrame(loop);let dt=(now-last)/1000;last=now;if(dt>.05)dt=.05;step(dt);draw();}
+function start(){if(started)return;started=true;try{initAudio();if(ac&&ac.state==='suspended')ac.resume();}catch(e){}setTimeout(brake,450);document.getElementById('boot').classList.add('gone');const hud=document.getElementById('hud');hud.classList.remove('ghost');setTimeout(()=>hud.classList.add('ghost'),4200);}
+addEventListener('pointerdown',start);addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='h')document.getElementById('hud').classList.toggle('ghost');if(k==='b')brake();if(k==='1')view='ring';if(k==='2')view='freeway';if(k==='3')view='heatmap';});
+window.__start=start;if(PARAMS.get('hud')==='0')document.getElementById('hud').style.display='none';if(PARAMS.get('autostart')==='1')setTimeout(start,150);requestAnimationFrame(loop);window.__READY__=true;
+</script>
+</body>
+</html>

@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tower Collapse</title>
+<!-- ============================================================
+  TOWER COLLAPSE — a real rigid-body demolition. A brick tower (one
+  InstancedMesh, one CANNON body per brick) is smashed by a pendulum
+  wrecking ball; the collapse is solved by cannon.js on a fixed 1/120s
+  step so the same seed records the exact same demolition offline. The
+  tower rebuilds and the ball re-swings on a loop.
+
+  Contract params:
+    ?autostart=1  ?seed=N  ?cam=orbit|low|crane  ?mood=day|dusk|night
+    ?hud=0  ?brand=TEXT  ?fixedstep=1
+   ============================================================ -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#eef1f6; --dim:#9aa3b4; --hot:#ff9a4d; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#0c0e12}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:16px;background:radial-gradient(ellipse at 50% 42%,rgba(20,18,14,.42),rgba(6,6,8,.8) 75%);
+    transition:opacity 1.2s ease;text-align:center;padding:24px}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:600;font-size:clamp(38px,7vw,90px);
+    letter-spacing:.22em;text-indent:.22em;
+    background:linear-gradient(180deg,#fff 18%,#ff9a4d 62%,#b0531e);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:var(--dim)}
+  #boot .start{margin-top:22px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:var(--hot);animation:p 2.4s ease-in-out infinite}
+  @keyframes p{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#5e6473}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center,transparent 54%,rgba(0,0,4,.6) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost"><div id="keys">H&nbsp;hide&nbsp;&nbsp;C&nbsp;cam</div></div>
+<div id="boot">
+  <h1>TOWER&nbsp;COLLAPSE</h1>
+  <div class="sub">real physics · one wrecking ball</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+if(typeof THREE==='undefined'){ document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>'); }
+</script>
+<script src="../vendor/cannon.min.js"></script>
+<script>
+const PARAMS=new URLSearchParams(location.search);
+const FIXED=PARAMS.get('fixedstep')==='1';
+(function(){ const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+function showFatal(title,msg){
+  window.__FATAL__=title;
+  const b=document.getElementById('boot'); if(b) b.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#0c0e12;color:#eef1f6;font-family:Inter,sans-serif';
+  d.innerHTML='<div><div style="letter-spacing:.2em;color:#9aa3b4;font-size:13px">'+title+'</div><div style="margin-top:14px;color:#aab2c4;font-size:13px">'+msg+'</div></div>';
+  document.body.appendChild(d);
+}
+function webglOK(){ try{ const c=document.createElement('canvas');
+  return !!(window.WebGLRenderingContext&&(c.getContext('webgl2')||c.getContext('webgl')||c.getContext('experimental-webgl'))); }catch(e){ return false; } }
+if(typeof THREE==='undefined') showFatal('THE 3D ENGINE DID NOT LOAD','Keep this file in its folder so ../vendor/three.r128.min.js resolves.');
+else if(typeof CANNON==='undefined') showFatal('PHYSICS ENGINE MISSING','../vendor/cannon.min.js did not load.');
+else if(!webglOK()) showFatal('THIS WINDOW HAS NO GPU ACCESS (WEBGL)','Open directly in desktop Chrome with hardware acceleration.');
+else try{ main(); }catch(e){ showFatal('SCENE FAILED TO BUILD', String(e&&e.message||e)); }
+
+function main(){
+const R=Math.random;
+const CAM=(PARAMS.get('cam')||'orbit').toLowerCase();
+let mood=(PARAMS.get('mood')||'day').toLowerCase();
+const MOODS={
+  day:  {sky0:'#a9c8e8',sky1:'#e8f0f6',fog:0xc4d4e4,fogN:40,fogF:240,sun:0xffeccb,sunI:1.25,hemi:0xbcd2ee,hemiG:0x6a6052,hemiI:0.6,grnd:0x6f6657,clear:0xbcd2e6},
+  dusk: {sky0:'#73567e',sky1:'#ffb06a',fog:0x8a5a52,fogN:36,fogF:230,sun:0xffc486,sunI:1.1,hemi:0xb088a0,hemiG:0x46362e,hemiI:0.5,grnd:0x584a40,clear:0x8a6a72},
+  night:{sky0:'#0b1226',sky1:'#22304e',fog:0x10162a,fogN:30,fogF:210,sun:0xa8c0f0,sunI:0.6,hemi:0x39466e,hemiG:0x14161f,hemiI:0.4,grnd:0x33343e,clear:0x0e1326},
+};
+if(!MOODS[mood]) mood='day';
+const M=MOODS[mood];
+const brandText=PARAMS.get('brand')||'';
+
+/* ---------- audio ---------- */
+let ac=null,master=null,rumble=null,rumbleGain=null,started=false;
+function nbuf(sec){ const b=ac.createBuffer(1,ac.sampleRate*sec|0,ac.sampleRate),d=b.getChannelData(0);
+  let v=0; for(let i=0;i<d.length;i++){ v=v*0.96+(R()*2-1)*0.2; d[i]=v*2.2; } return b; }
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor(); comp.threshold.value=-14; comp.ratio.value=6;
+  master=ac.createGain(); master.gain.value=0.72; master.connect(comp); comp.connect(ac.destination);
+  rumble=ac.createBufferSource(); rumble.buffer=nbuf(3); rumble.loop=true;
+  const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=90;
+  rumbleGain=ac.createGain(); rumbleGain.gain.value=0.04;
+  rumble.connect(lp); lp.connect(rumbleGain); rumbleGain.connect(master); rumble.start();
+}
+function crash(power){
+  if(!ac) return; const t=ac.currentTime;
+  const s=ac.createBufferSource(); s.buffer=nbuf(0.6);
+  const bp=ac.createBiquadFilter(); bp.type='lowpass'; bp.frequency.setValueAtTime(2200,t); bp.frequency.exponentialRampToValueAtTime(300,t+0.4);
+  const g=ac.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.5*power,t+0.01); g.gain.exponentialRampToValueAtTime(0.0001,t+0.7);
+  s.connect(bp); bp.connect(g); g.connect(master); s.start(t); s.stop(t+0.7);
+  const o=ac.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(90,t); o.frequency.exponentialRampToValueAtTime(34,t+0.5);
+  const og=ac.createGain(); og.gain.setValueAtTime(0.5*power,t); og.gain.exponentialRampToValueAtTime(0.0001,t+0.6);
+  o.connect(og); og.connect(master); o.start(t); o.stop(t+0.6);
+}
+function clack(v){
+  if(!ac) return; const t=ac.currentTime;
+  const s=ac.createBufferSource(); s.buffer=nbuf(0.12);
+  const bp=ac.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=500+R()*700; bp.Q.value=1.4;
+  const g=ac.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.14*v,t+0.004); g.gain.exponentialRampToValueAtTime(0.0001,t+0.12);
+  const pan=ac.createStereoPanner?ac.createStereoPanner():null; if(pan) pan.pan.value=R()*1.4-0.7;
+  s.connect(bp); bp.connect(g); g.connect(pan||master); if(pan) pan.connect(master); s.start(t); s.stop(t+0.13);
+}
+
+/* ---------- renderer / scene ---------- */
+const scene=new THREE.Scene();
+scene.fog=new THREE.Fog(M.fog,M.fogN,M.fogF);
+const camera=new THREE.PerspectiveCamera(48, innerWidth/innerHeight, 0.1, 600);
+scene.add(camera);
+const renderer=(function(){ const tr=[{antialias:true,powerPreference:'high-performance'},{antialias:false,failIfMajorPerformanceCaveat:false}];
+  for(const o of tr){ try{ return new THREE.WebGLRenderer(Object.assign({preserveDrawingBuffer:FIXED},o)); }catch(e){} } return null; })();
+if(!renderer){ showFatal('WEBGL CONTEXT COULD NOT BE CREATED','Enable hardware acceleration or record via the harness.'); return; }
+renderer.setSize(innerWidth,innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(M.clear); renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.outputEncoding=THREE.sRGBEncoding;
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(M.hemi,M.hemiG,M.hemiI));
+const sun=new THREE.DirectionalLight(M.sun,M.sunI); sun.position.set(18,34,16);
+sun.castShadow=true; sun.shadow.mapSize.set(1024,1024);
+const sc=26; sun.shadow.camera.left=-sc; sun.shadow.camera.right=sc; sun.shadow.camera.top=sc; sun.shadow.camera.bottom=-sc;
+sun.shadow.camera.near=1; sun.shadow.camera.far=90; scene.add(sun);
+
+(function(){ const c=document.createElement('canvas'); c.width=4;c.height=256; const g=c.getContext('2d');
+  const gr=g.createLinearGradient(0,0,0,256); gr.addColorStop(0,M.sky0); gr.addColorStop(1,M.sky1);
+  g.fillStyle=gr; g.fillRect(0,0,4,256);
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(400,16,12),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c),side:THREE.BackSide,fog:false,depthWrite:false}))); })();
+
+/* procedural brick face texture: keeps per-instance colour, adds grain + dark bevel edges */
+function voxelTex(strength){
+  const s=32,c=document.createElement('canvas'); c.width=c.height=s; const g=c.getContext('2d');
+  g.fillStyle='#ffffff'; g.fillRect(0,0,s,s);
+  for(let i=0;i<300;i++){ const v=205+R()*50|0; g.fillStyle='rgba('+v+','+v+','+v+',0.18)'; g.fillRect(R()*s|0,R()*s|0,1,1); }
+  for(let e=0;e<5;e++){ const a=(strength||0.32)*(1-e/5); g.strokeStyle='rgba(0,0,0,'+a+')'; g.lineWidth=1; g.strokeRect(e+0.5,e+0.5,s-2*e-1,s-2*e-1); }
+  const t=new THREE.CanvasTexture(c); t.anisotropy=4; return t;
+}
+
+/* ground */
+const groundMesh=new THREE.Mesh(new THREE.PlaneGeometry(300,300),
+  new THREE.MeshLambertMaterial({color:M.grnd}));
+groundMesh.rotation.x=-Math.PI/2; groundMesh.receiveShadow=true; scene.add(groundMesh);
+// faint grid
+(function(){ const grid=new THREE.GridHelper(80,40, 0x000000, 0x000000); grid.material.opacity=0.06; grid.material.transparent=true; grid.position.y=0.02; scene.add(grid); })();
+
+/* ---------- physics world ---------- */
+const world=new CANNON.World();
+world.gravity.set(0,-19.6,0);
+world.broadphase=new CANNON.NaiveBroadphase();
+world.solver.iterations=14; world.solver.tolerance=0.001;
+world.allowSleep=true;
+const matGround=new CANNON.Material('g'), matBrick=new CANNON.Material('b'), matBall=new CANNON.Material('w');
+world.addContactMaterial(new CANNON.ContactMaterial(matBrick,matBrick,{friction:0.55,restitution:0.04}));
+world.addContactMaterial(new CANNON.ContactMaterial(matBrick,matGround,{friction:0.7,restitution:0.03}));
+world.addContactMaterial(new CANNON.ContactMaterial(matBall,matBrick,{friction:0.3,restitution:0.2}));
+const groundBody=new CANNON.Body({mass:0,material:matGround,shape:new CANNON.Plane()});
+groundBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1,0,0),-Math.PI/2); world.addBody(groundBody);
+
+/* ---------- the tower ---------- */
+const BW=1.46,BH=0.85,BD=0.96;          // brick size (slightly under the spacing → tiny gaps, no solver jitter)
+const SX=1.5, SZ=1.0;                    // column spacing
+const NX=3,NZ=3,LAYERS=14;              // footprint × height
+const N=NX*NZ*LAYERS;
+const bricks=[], home=[];               // bodies + their original poses
+const brickGeo=new THREE.BoxGeometry(1,1,1);
+const brickMat=new THREE.MeshLambertMaterial({map:voxelTex(0.34)});  // per-instance colour via setColorAt (no vertexColors)
+const brickMesh=new THREE.InstancedMesh(brickGeo,brickMat,N);
+brickMesh.castShadow=true; brickMesh.receiveShadow=true; brickMesh.frustumCulled=false;
+scene.add(brickMesh);
+function brickColor(layer){ // sandy brick with per-brick + per-course variation
+  const h=28+ (layer%3-1)*4 + (R()*8-4), s=0.34+R()*0.06, l=0.46+ (layer%2?0.05:-0.02) + (R()*0.06-0.03);
+  return new THREE.Color().setHSL(((h%360)+360)/360,s,l);
+}
+(function build(){
+  let i=0;
+  for(let ly=0;ly<LAYERS;ly++){
+    for(let ix=0;ix<NX;ix++) for(let iz=0;iz<NZ;iz++){
+      const px=(ix-(NX-1)/2)*SX;         // clean aligned stack → stable until struck
+      const py=BH/2 + ly*BH;
+      const pz=(iz-(NZ-1)/2)*SZ;
+      const body=new CANNON.Body({mass:0.9,material:matBrick,
+        shape:new CANNON.Box(new CANNON.Vec3(BW/2,BH/2,BD/2)),
+        position:new CANNON.Vec3(px,py,pz)});
+      body.sleepSpeedLimit=0.25; body.sleepTimeLimit=0.6;
+      world.addBody(body); bricks.push(body);
+      home.push({x:px,y:py,z:pz});
+      brickMesh.setColorAt(i,brickColor(ly));
+      i++;
+    }
+  }
+  brickMesh.instanceColor.needsUpdate=true;
+})();
+
+/* ---------- wrecking ball (pendulum via DistanceConstraint) ---------- */
+const PIVOT=new CANNON.Vec3(-7.5,17,0), CHAIN=12.5, BALLR=1.7;
+const anchor=new CANNON.Body({mass:0,position:PIVOT.clone()}); world.addBody(anchor);
+const ball=new CANNON.Body({mass:42,material:matBall,shape:new CANNON.Sphere(BALLR)});
+world.addBody(ball);
+world.addConstraint(new CANNON.DistanceConstraint(ball,anchor,CHAIN));
+const ballMesh=new THREE.Mesh(new THREE.SphereGeometry(BALLR,20,16),
+  new THREE.MeshStandardMaterial({color:0x53585f,metalness:0.2,roughness:0.55}));  // dark iron, lit (no env map → keep metalness low)
+ballMesh.castShadow=true; scene.add(ballMesh);
+const chainMesh=new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.09,1,6),
+  new THREE.MeshStandardMaterial({color:0x15171c,metalness:0.8,roughness:0.5}));
+scene.add(chainMesh);
+const anchorMesh=new THREE.Mesh(new THREE.BoxGeometry(1.2,0.6,1.2),new THREE.MeshStandardMaterial({color:0x3a3d44,metalness:0.6,roughness:0.6}));
+anchorMesh.position.set(PIVOT.x,PIVOT.y,PIVOT.z); anchorMesh.castShadow=true; scene.add(anchorMesh);
+// mast holding the pivot
+const mast=new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.45,PIVOT.y,8),new THREE.MeshStandardMaterial({color:0x4a4d55,metalness:0.5,roughness:0.7}));
+mast.position.set(PIVOT.x-0.2,PIVOT.y/2,PIVOT.z+0.1); mast.castShadow=true; scene.add(mast);
+
+function raiseBall(){
+  const a=1.16;                                    // start angle from vertical (left)
+  ball.position.set(PIVOT.x - CHAIN*Math.sin(a), PIVOT.y - CHAIN*Math.cos(a), PIVOT.z);
+  ball.velocity.set(0,0,0); ball.angularVelocity.set(0,0,0); ball.quaternion.set(0,0,0,1);
+  ball.wakeUp();
+}
+function resetTower(){
+  for(let i=0;i<bricks.length;i++){ const b=bricks[i],h=home[i];
+    b.position.set(h.x,h.y,h.z); b.quaternion.set(0,0,0,1);
+    b.velocity.set(0,0,0); b.angularVelocity.set(0,0,0); b.wakeUp();
+  }
+  raiseBall();
+}
+raiseBall();
+
+/* ---------- sync + impact audio ---------- */
+const _M=new THREE.Matrix4(),_P=new THREE.Vector3(),_Q=new THREE.Quaternion(),_S=new THREE.Vector3(BW,BH,BD);
+let standing=N, crashed=false, prevMoving=0;
+function syncMeshes(){
+  for(let i=0;i<bricks.length;i++){ const b=bricks[i];
+    _P.set(b.position.x,b.position.y,b.position.z);
+    _Q.set(b.quaternion.x,b.quaternion.y,b.quaternion.z,b.quaternion.w);
+    _M.compose(_P,_Q,_S); brickMesh.setMatrixAt(i,_M);
+  }
+  brickMesh.instanceMatrix.needsUpdate=true;
+  ballMesh.position.set(ball.position.x,ball.position.y,ball.position.z);
+  // chain: from pivot to ball
+  const px=PIVOT.x,py=PIVOT.y,pz=PIVOT.z, dx=ball.position.x-px,dy=ball.position.y-py,dz=ball.position.z-pz;
+  const len=Math.hypot(dx,dy,dz)||1; chainMesh.position.set(px+dx/2,py+dy/2,pz+dz/2);
+  chainMesh.scale.set(1,len,1);
+  chainMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(dx/len,dy/len,dz/len));
+}
+function audioReact(){
+  if(!ac) return;
+  const sp=Math.hypot(ball.velocity.x,ball.velocity.y,ball.velocity.z);
+  // approach rumble
+  rumbleGain.gain.setTargetAtTime(0.03+Math.min(0.12,sp*0.006),ac.currentTime,0.1);
+  // count fast-moving bricks for crash / clacks
+  let moving=0,maxsp=0,disp=0;
+  for(let i=0;i<bricks.length;i++){ const b=bricks[i];
+    const v=Math.hypot(b.velocity.x,b.velocity.y,b.velocity.z); if(v>1.2) moving++; if(v>maxsp) maxsp=v;
+    const h=home[i],d=Math.hypot(b.position.x-h.x,b.position.y-h.y,b.position.z-h.z); if(d<0.6) disp++;
+  }
+  standing=disp;
+  if(!crashed && moving>6){ crashed=true; crash(Math.min(1,maxsp*0.05+0.4)); }
+  // clacks proportional to how much fresh motion (rate-limited globally)
+  if(moving>prevMoving+4 && clackTimer<=0){ clack(Math.min(1,(moving-prevMoving)*0.06)); clackTimer=0.05+R()*0.05; }
+  prevMoving=moving;
+}
+let clackTimer=0;
+
+/* ---------- in-canvas HUD + brand ---------- */
+let hudCv=null,hudCx=null,hudTex=null,hudSpr=null;
+if(PARAMS.get('hud')!=='0' || true){
+  hudCv=document.createElement('canvas'); hudCv.width=620; hudCv.height=130; hudCx=hudCv.getContext('2d');
+  hudTex=new THREE.CanvasTexture(hudCv);
+  hudSpr=new THREE.Sprite(new THREE.SpriteMaterial({map:hudTex,transparent:true,depthWrite:false,depthTest:false,fog:false}));
+  camera.add(hudSpr);
+}
+let brandSpr=null;
+if(brandText){ const c=document.createElement('canvas'); c.width=1024;c.height=160; const g=c.getContext('2d');
+  g.font='600 92px "Cormorant Garamond",Georgia,serif'; g.textAlign='center'; g.textBaseline='middle';
+  g.shadowColor='rgba(255,154,77,.55)'; g.shadowBlur=26; g.fillStyle='rgba(255,224,190,.95)'; g.fillText(brandText.toUpperCase(),512,80);
+  brandSpr=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthWrite:false,depthTest:false,fog:false}));
+  camera.add(brandSpr);
+}
+function layoutOverlays(){
+  const d=2.2,vh=2*d*Math.tan(camera.fov*Math.PI/360),vw=vh*camera.aspect;
+  if(hudSpr){ const w=Math.min(vw*0.7,vh*0.4*620/130); hudSpr.scale.set(w,w*130/620,1); hudSpr.position.set(0,-vh/2+hudSpr.scale.y*0.7,-d); }
+  if(brandSpr){ const w=vw*0.86; brandSpr.scale.set(w,w*160/1024,1); brandSpr.position.set(0,vh/2-brandSpr.scale.y*0.95,-d); }
+}
+function drawHUD(){
+  if(!hudCx) return; const g=hudCx; g.clearRect(0,0,620,130);
+  g.fillStyle='rgba(10,12,18,0.5)';
+  g.beginPath(); g.moveTo(20,30); g.lineTo(600,30); g.lineTo(600,104); g.lineTo(20,104); g.closePath(); g.fill();
+  g.strokeStyle='rgba(255,154,77,0.45)'; g.lineWidth=2; g.stroke();
+  g.textAlign='left'; g.fillStyle='#eef1f6'; g.font='700 46px Inter,Arial'; g.fillText(standing+'',40,86);
+  g.font='600 15px Inter,Arial'; g.fillStyle='#9aa3b4'; g.fillText('/ '+N+' BRICKS STANDING',150,84);
+  g.textAlign='right'; g.font='600 14px Inter,Arial'; g.fillStyle='rgba(255,154,77,0.85)'; g.fillText('TOWER COLLAPSE',584,52);
+  // standing bar
+  g.fillStyle='rgba(255,255,255,0.12)'; g.fillRect(340,72,244,10);
+  g.fillStyle='#ff9a4d'; g.fillRect(340,72,244*standing/N,10);
+  hudTex.needsUpdate=true;
+}
+
+/* ---------- camera ---------- */
+const look=new THREE.Vector3();
+function updateCamera(){
+  const t=T, az=0.6+t*0.13;
+  if(CAM==='low'){ camera.position.set(Math.sin(az)*16, 3.2+Math.sin(t*0.3)*0.6, Math.cos(az)*16); look.set(0,5,0); }
+  else if(CAM==='crane'){ const d=smooth(0,8,t); camera.position.set(Math.sin(az*0.6)*20, 22-d*10+Math.sin(t*0.2)*1.5, Math.cos(az*0.6)*20); look.set(0,5+d*1,0); }
+  else { camera.position.set(Math.sin(az)*22, 9+Math.sin(t*0.22)*2.2, Math.cos(az)*22); look.set(0,5.5,0); }
+  camera.lookAt(look);
+}
+function smooth(a,b,x){ x=Math.max(0,Math.min(1,(x-a)/(b-a))); return x*x*(3-2*x); }
+
+/* ---------- ui / harness ---------- */
+const hud=document.getElementById('hud');
+function start(){ if(started) return; started=true;
+  try{ initAudio(); if(ac&&ac.state==='suspended') ac.resume(); }catch(e){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost'); setTimeout(()=>hud.classList.add('ghost'),4200); }
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{ if(e.key.toLowerCase()==='h') hud.classList.toggle('ghost'); });
+addEventListener('resize',()=>{ camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight); layoutOverlays(); });
+window.__start=start;
+if(PARAMS.get('hud')==='0' && hudSpr){ hudSpr.visible=false; }
+if(PARAMS.get('hud')==='0') hud.style.display='none';
+if(PARAMS.get('autostart')==='1') setTimeout(start,150);
+
+/* ---------- main loop: fixed-step physics ---------- */
+let T=0, cycle=0; const H=1/120, RESET_AT=11;
+let acc=0;
+function step(dt){
+  T+=dt; cycle+=dt; clackTimer-=dt;
+  acc+=dt; let guard=0;
+  while(acc>=H && guard++<8){ world.step(H); acc-=H; }
+  if(cycle>=RESET_AT){ cycle=0; crashed=false; prevMoving=0; resetTower(); }
+}
+function frame(dt){
+  step(dt);
+  syncMeshes(); audioReact();
+  updateCamera(); layoutOverlays(); drawHUD();
+  renderer.render(scene,camera);
+}
+/* tiny pre-roll: let the fresh stack settle so frame 1 opens on a clean
+   standing tower with the ball raised, then the swing + smash play in view */
+(function(){ const s=1/120; for(let t=0;t<0.25;t+=s){ T+=s; cycle+=s; world.step(H); } })();
+
+let last=performance.now();
+window.__tick=(dt)=>{ frame(dt); };
+function animate(){ requestAnimationFrame(animate); const now=performance.now(); let dt=(now-last)/1000; last=now; if(dt>0.05) dt=0.05; frame(dt); }
+if(!FIXED) animate();
+frame(0);
+window.__READY__=true;
+} /* end main */
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Smoke and Fire Field</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#050407}
+  body{font-family:'Inter',sans-serif;color:#f4efe9}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 42%,rgba(78,34,18,.42),rgba(4,3,5,.86) 76%);transition:opacity 1.2s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:600;font-size:clamp(34px,6.2vw,86px);letter-spacing:.28em;text-indent:.28em;background:linear-gradient(180deg,#fff 14%,#ffb56d 52%,#8156ff);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 28px rgba(255,120,40,.25))}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:#bda090;letter-spacing:.11em}
+  #boot .start{margin-top:24px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:#ffb56d;animation:pulse 2.3s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#816e64;white-space:nowrap}
+  #keys span{color:#d4a47e}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,0,.72) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost"><div id="keys"><span>1 2 3</span>&nbsp;smoke / fire / vortex&nbsp;&nbsp;|&nbsp;&nbsp;<span>B</span>&nbsp;burst&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span>&nbsp;hide</div></div>
+<div id="boot">
+  <h1>SMOKE&nbsp;FIELD</h1>
+  <div class="sub">a fake fluid sim built from particles riding a curl field</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+<script>
+/* Params: ?mode=smoke|fire|vortex ?density=1 ?turbulence=1 ?labels=1 */
+const PARAMS=new URLSearchParams(location.search);
+(function(){const s=PARAMS.get('seed');if(s===null)return;let a=((parseInt(s,10)||1)>>>0);Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};})();
+(function(){const brand=PARAMS.get('brand');if(!brand)return;const b=document.createElement('div');b.textContent=brand;b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;font-family:Cormorant Garamond,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;color:rgba(255,181,109,.48);pointer-events:none;white-space:nowrap;text-shadow:0 0 24px rgba(255,120,40,.3)';document.body.appendChild(b);})();
+function showFatal(title,msg){window.__FATAL__=title;document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#050407;color:#f4efe9;font-family:Inter,sans-serif">'+title+'<br>'+msg+'</div>';}
+const cv=document.createElement('canvas');document.body.appendChild(cv);const g=cv.getContext('2d');if(!g)showFatal('NO 2D CANVAS','This browser refused a 2D context.');
+let W=0,H=0,DPR=1,mode=PARAMS.get('mode')||'smoke';if(!['smoke','fire','vortex'].includes(mode))mode='smoke';
+const density=Math.max(.4,Math.min(2.4,parseFloat(PARAMS.get('density')||'1.1'))),turb=Math.max(.2,Math.min(3,parseFloat(PARAMS.get('turbulence')||'1.2'))),labels=PARAMS.get('labels')!=='0';
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';g.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener('resize',resize);resize();
+const P=[],MAX=Math.floor(2600*density);let elapsed=0;
+function spawn(n,burst){for(let i=0;i<n&&P.length<MAX;i++){P.push({x:W*(.5+(Math.random()-.5)*(burst?.42:.11)),y:H*(.76+Math.random()*.08),vx:(Math.random()-.5)*(burst?180:60),vy:-80-Math.random()*(burst?280:120),r:10+Math.random()*32,life:.55+Math.random()*.55,heat:mode==='fire'?1:Math.random()*.4});}}
+function field(x,y,t){const nx=x/W-.5,ny=y/H-.5;const a=Math.sin(nx*7+t*.7)+Math.cos(ny*9-t*.4);return {x:Math.cos(a*3+ny*4)*70*turb,y:Math.sin(a*2-nx*4)*44*turb};}
+let ac=null,master=null,started=false,bedGain=null;
+function noiseBuffer(){const len=ac.sampleRate*2,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);let last=0;for(let i=0;i<len;i++){last=(last+.02*(Math.random()*2-1))/1.02;d[i]=last*3.5;}return buf;}
+function initAudio(){ac=new (window.AudioContext||window.webkitAudioContext)();const comp=ac.createDynamicsCompressor();comp.threshold.value=-16;comp.ratio.value=4;comp.connect(ac.destination);master=ac.createGain();master.gain.value=.88;master.connect(comp);const t=ac.currentTime;const n=ac.createBufferSource();n.buffer=noiseBuffer();n.loop=true;const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=mode==='fire'?560:220;bedGain=ac.createGain();bedGain.gain.value=.18;n.connect(lp);lp.connect(bedGain);bedGain.connect(master);n.start(t);}
+function burstSound(){if(!ac||!started)return;const t=ac.currentTime,o=ac.createOscillator();o.type='sine';o.frequency.setValueAtTime(120,t);o.frequency.exponentialRampToValueAtTime(38,t+.8);const gain=ac.createGain();gain.gain.setValueAtTime(.001,t);gain.gain.exponentialRampToValueAtTime(.32,t+.04);gain.gain.exponentialRampToValueAtTime(.001,t+1.2);o.connect(gain);gain.connect(master);o.start(t);o.stop(t+1.3);}
+function burst(){spawn(280,true);burstSound();}
+function step(dt){elapsed+=dt;spawn(Math.floor(18*density),false);for(let i=P.length-1;i>=0;i--){const p=P[i],f=field(p.x,p.y,elapsed);if(mode==='vortex'){const cx=W*(.5+Math.sin(p.y*.006+elapsed*.7)*.07),dx=p.x-cx;const twist=Math.sin(p.y*.016+elapsed*4)*126+Math.cos(p.y*.027-elapsed*2)*54;p.vx+=(-dx*1.8+twist)*dt;p.vy+=(-92-Math.abs(dx)*.035)*dt;}p.vx+=f.x*dt;p.vy+=(f.y-24)*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt*(mode==='fire'?.22:.13);p.r+=dt*(mode==='fire'?22:34);p.heat=Math.max(0,p.heat-dt*.18);if(p.life<=0||p.y<-p.r||p.x<-180||p.x>W+180)P.splice(i,1);}if(bedGain)bedGain.gain.value=(mode==='fire'?.24:.14)+Math.min(.22,P.length/MAX*.22);}
+function draw(){g.fillStyle=mode==='fire'?'rgba(8,3,2,.32)':'rgba(3,4,8,.28)';g.fillRect(0,0,W,H);g.globalCompositeOperation=mode==='fire'?'lighter':'source-over';for(const p of P){const a=Math.max(0,Math.min(.22,p.life))*(mode==='fire'?1:.82),rr=p.r*(mode==='fire'?.82:1.05);let inner,outer;if(mode==='fire'&&p.heat>.25){inner='rgba(255,'+(78+p.heat*126|0)+',20,'+a*.34+')';outer='rgba(148,26,12,0)';}else if(mode==='vortex'){inner='rgba('+(58+p.heat*48|0)+','+(92+p.heat*62|0)+',210,'+a*.3+')';outer='rgba(12,18,44,0)';}else{inner='rgba(176,180,178,'+a*.18+')';outer='rgba(44,48,52,0)';}const grad=g.createRadialGradient(p.x,p.y,0,p.x,p.y,rr);grad.addColorStop(0,inner);grad.addColorStop(.52,inner);grad.addColorStop(1,outer);g.fillStyle=grad;g.beginPath();g.arc(p.x,p.y,rr,0,7);g.fill();}g.globalCompositeOperation='source-over';if(labels){g.fillStyle='rgba(244,239,233,.9)';g.font='600 '+Math.max(15,W*.018)+'px Inter,sans-serif';g.fillText(mode==='fire'?'FIRE-DRIVEN TURBULENT PLUME':'SMOKE RIDING A CURL FIELD',32,48);g.fillStyle='rgba(214,170,130,.82)';g.font='500 '+Math.max(12,W*.012)+'px Inter,sans-serif';g.fillText('particles + velocity field + glow shells = fake volumetric fluid',32,76);g.fillText('mode '+mode+' | particles '+P.length+' | turbulence '+turb.toFixed(1),32,H-34);}}
+let last=performance.now();function loop(now){requestAnimationFrame(loop);let dt=(now-last)/1000;last=now;if(dt>.05)dt=.05;step(dt);draw();}
+function start(){if(started)return;started=true;try{initAudio();if(ac&&ac.state==='suspended')ac.resume();}catch(e){}burst();document.getElementById('boot').classList.add('gone');const hud=document.getElementById('hud');hud.classList.remove('ghost');setTimeout(()=>hud.classList.add('ghost'),4200);}
+addEventListener('pointerdown',start);addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='h')document.getElementById('hud').classList.toggle('ghost');if(k==='b')burst();if(k==='1')mode='smoke';if(k==='2')mode='fire';if(k==='3')mode='vortex';});
+window.__start=start;if(PARAMS.get('hud')==='0')document.getElementById('hud').style.display='none';if(PARAMS.get('autostart')==='1')setTimeout(start,150);requestAnimationFrame(loop);window.__READY__=true;
+</script>
+</body>
+</html>

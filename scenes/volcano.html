@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Inside a Volcano</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#e8ecff; --dim:#8a93b8; --ember:#ff8a3c; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#0a0708}
+  body{font-family:'Inter',sans-serif;color:var(--ink);cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(26,12,8,.42), rgba(6,3,3,.8) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(36px,6.8vw,90px);letter-spacing:.3em;text-indent:.3em;
+    background:linear-gradient(180deg,#fff 18%,#ff8a3c 58%,#8a2c10);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(255,138,60,.25));
+  }
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:var(--dim);letter-spacing:.12em}
+  #boot .start{margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:var(--ember);animation:pulse 2.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #np{position:absolute;top:26px;left:30px;font-size:11px;letter-spacing:.3em;color:var(--dim);text-transform:uppercase}
+  #np b{display:block;margin-top:7px;font-family:'Cormorant Garamond',serif;font-weight:600;font-style:italic;
+    font-size:21px;letter-spacing:.06em;color:var(--ink);text-transform:none}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5a6184;white-space:nowrap}
+  #keys span{color:var(--dim)}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center, transparent 48%, rgba(2,0,0,.7) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+
+<div id="hud" class="ghost">
+  <div id="np">The cycle<b id="npName">Magma chamber</b></div>
+  <div id="keys"><span>E</span>&nbsp;trigger eruption&nbsp;&nbsp;·&nbsp;&nbsp;<span>C</span>&nbsp;camera&nbsp;&nbsp;·&nbsp;&nbsp;<span>H</span>&nbsp;hide</div>
+</div>
+
+<div id="boot">
+  <h1>INSIDE&nbsp;A&nbsp;VOLCANO</h1>
+  <div class="sub">from the magma chamber to the lightning in the ash — one full eruption, from the inside</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+
+<script src="../vendor/three.r128.min.js"></script>
+<script>
+if(typeof THREE==='undefined'){
+  document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+}
+</script>
+<script>
+/* HARNESS CONTRACT — ?autostart=1 ?seed=N ?hud=0 ?brand=TEXT
+   ?labels=0 (b-roll: no in-canvas callouts)
+   ?t0=SECONDS (start point in the 26s eruption cycle; default 16.5 = mid-action,
+                t0=0 for the full chamber→eruption story)
+   ?cam=auto|chamber|conduit|erupt|wide                                        */
+const PARAMS=new URLSearchParams(location.search);
+(function(){
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;'+
+    "font-family:'Cormorant Garamond',serif;font-weight:600;"+
+    'font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;'+
+    'color:rgba(255,170,100,.5);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(255,138,60,.3)';
+  document.body.appendChild(b);
+})();
+</script>
+<script>
+function showFatal(title, msgHtml){
+  window.__FATAL__=title;
+  const boot=document.getElementById('boot'); if(boot) boot.style.display='none';
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;'+
+    'align-items:center;justify-content:center;gap:18px;text-align:center;padding:32px;'+
+    'background:#0a0708;color:#e8ecff;font-family:Inter,sans-serif';
+  d.innerHTML='<div style="font-family:\'Cormorant Garamond\',serif;font-weight:600;'+
+    'font-size:30px;letter-spacing:.22em;color:#ff8a3c">INSIDE A VOLCANO</div>'+
+    '<div style="font-size:13px;letter-spacing:.22em;color:#8a93b8">'+title+'</div>'+
+    '<div style="max-width:540px;line-height:1.9;font-size:13px;color:#aab2d4">'+msgHtml+'</div>';
+  document.body.appendChild(d);
+}
+function webglOK(){
+  try{ const c=document.createElement('canvas');
+    return !!(window.WebGLRenderingContext &&
+      (c.getContext('webgl2')||c.getContext('webgl')||c.getContext('experimental-webgl')));
+  }catch(e){ return false; }
+}
+if(typeof THREE==='undefined'){
+  showFatal('THE 3D ENGINE DID NOT LOAD',
+    'Keep this file inside its folder so <b style="color:#e8ecff">../vendor/three.r128.min.js</b> resolves, '+
+    'or restore the connection for the CDN fallback.');
+}else if(!webglOK()){
+  showFatal('THIS WINDOW HAS NO GPU ACCESS (WEBGL)',
+    'Open the file directly in desktop Chrome with hardware acceleration enabled (chrome://gpu).');
+}else{
+  main();
+}
+
+function main(){
+
+/* ---------- the eruption cycle ---------- */
+const CYCLE=26;
+const T0=PARAMS.has('t0')?Math.max(0,parseFloat(PARAMS.get('t0'))||0):16.5;
+function smooth(a,b,x){ x=Math.max(0,Math.min(1,(x-a)/(b-a))); return x*x*(3-2*x); }
+/* phase signals from cycle-time tc:
+   build: pressure rising (10→17) · erupt: the fountain (17→24.5) · settle after */
+function phases(tc){
+  const erupt=smooth(17,18.2,tc)*(1-smooth(23.5,25.5,tc));
+  const build=smooth(10,17,tc)*(1-smooth(17,18.5,tc));
+  return {build, erupt};
+}
+
+/* geometry layout */
+const CONE_H=36, CRATER_R=5.2, BASE_R=46;
+const CHAMBER=new THREE.Vector3(0,-26,0), CHAMBER_R=13;
+
+/* ============================================================
+   AUDIO — pressure rumble, nucleation blips, the boom, the jet
+   ============================================================ */
+let ac=null, master=null, started=false;
+const aud={rumble:null,jet:null,boomArmed:true,blipT:0.5};
+function noiseBuffer(brown){
+  const len=ac.sampleRate*2.5, buf=ac.createBuffer(1,len,ac.sampleRate);
+  const d=buf.getChannelData(0); let lastV=0;
+  for(let i=0;i<len;i++){
+    const w=Math.random()*2-1;
+    if(brown){ lastV=(lastV+0.02*w)/1.02; d[i]=lastV*3.5; } else d[i]=w;
+  }
+  return buf;
+}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-14; comp.ratio.value=4; comp.attack.value=0.006; comp.release.value=0.3;
+  comp.connect(ac.destination);
+  master=ac.createGain(); master.gain.value=0.92; master.connect(comp);
+  const t=ac.currentTime;
+  // pressure rumble — brown noise + 22Hz sine, gain driven per-frame
+  const r=ac.createBufferSource(); r.buffer=noiseBuffer(true); r.loop=true;
+  const rLP=ac.createBiquadFilter(); rLP.type='lowpass'; rLP.frequency.value=130;
+  aud.rumble=ac.createGain(); aud.rumble.gain.value=0.3;
+  r.connect(rLP); rLP.connect(aud.rumble); aud.rumble.connect(master); r.start(t);
+  const sub=ac.createOscillator(); sub.type='sine'; sub.frequency.value=22;
+  const subG=ac.createGain(); subG.gain.value=0.5; sub.connect(subG); subG.connect(aud.rumble); sub.start(t);
+  // the jet — bandpassed white noise, silent until the eruption
+  const j=ac.createBufferSource(); j.buffer=noiseBuffer(false); j.loop=true;
+  const jBP=ac.createBiquadFilter(); jBP.type='bandpass'; jBP.frequency.value=720; jBP.Q.value=0.8;
+  aud.jet=ac.createGain(); aud.jet.gain.value=0;
+  j.connect(jBP); jBP.connect(aud.jet); aud.jet.connect(master); j.start(t);
+}
+function boom(){
+  if(!ac) return;
+  const t=ac.currentTime;
+  const o=ac.createOscillator(); o.type='sine';
+  o.frequency.setValueAtTime(85,t); o.frequency.exponentialRampToValueAtTime(26,t+1.6);
+  const og=ac.createGain();
+  og.gain.setValueAtTime(0.0001,t);
+  og.gain.exponentialRampToValueAtTime(0.85,t+0.04);
+  og.gain.exponentialRampToValueAtTime(0.0001,t+2.4);
+  o.connect(og); og.connect(master); o.start(t); o.stop(t+2.6);
+  const n=ac.createBufferSource(); n.buffer=noiseBuffer(true);
+  const nLP=ac.createBiquadFilter(); nLP.type='lowpass';
+  nLP.frequency.setValueAtTime(1400,t); nLP.frequency.exponentialRampToValueAtTime(120,t+2.2);
+  const ng=ac.createGain();
+  ng.gain.setValueAtTime(0.0001,t);
+  ng.gain.exponentialRampToValueAtTime(0.6,t+0.06);
+  ng.gain.exponentialRampToValueAtTime(0.0001,t+2.6);
+  n.connect(nLP); nLP.connect(ng); ng.connect(master); n.start(t); n.stop(t+2.8);
+}
+function blip(){ // a gas bubble nucleating
+  if(!ac||!started) return;
+  const t=ac.currentTime, f=160+Math.random()*160;
+  const o=ac.createOscillator(); o.type='sine';
+  o.frequency.setValueAtTime(f,t); o.frequency.exponentialRampToValueAtTime(f*2.6,t+0.16);
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.08,t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.22);
+  const p=ac.createStereoPanner(); p.pan.value=(Math.random()*2-1)*0.7;
+  o.connect(g); g.connect(p); p.connect(master); o.start(t); o.stop(t+0.25);
+}
+function thunderCrack(delay){
+  if(!ac) return;
+  const t=ac.currentTime+delay, dur=1.6;
+  const n=ac.createBufferSource(); n.buffer=noiseBuffer(true);
+  const lp=ac.createBiquadFilter(); lp.type='lowpass';
+  lp.frequency.setValueAtTime(2600,t); lp.frequency.exponentialRampToValueAtTime(160,t+dur);
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.32,t+0.04);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  n.connect(lp); lp.connect(g); g.connect(master); n.start(t); n.stop(t+dur+0.1);
+}
+
+/* ============================================================
+   SCENE
+   ============================================================ */
+const scene=new THREE.Scene();
+scene.fog=new THREE.FogExp2(0x0a0708, 0.0042);
+const camera=new THREE.PerspectiveCamera(54, innerWidth/innerHeight, 0.1, 1600);
+camera.position.set(0,14,98);
+scene.add(camera);
+
+const renderer=(function(){
+  const attempts=[
+    {antialias:true,  powerPreference:'high-performance'},
+    {antialias:false, powerPreference:'high-performance', failIfMajorPerformanceCaveat:false},
+    {antialias:false, failIfMajorPerformanceCaveat:false}
+  ];
+  for(const o of attempts){ try{ return new THREE.WebGLRenderer(o); }catch(e){} }
+  return null;
+})();
+if(!renderer){
+  showFatal('WEBGL CONTEXT COULD NOT BE CREATED',
+    'Enable hardware acceleration (chrome://gpu), or record through the project harness '+
+    'which enables a software GPU.');
+  return;
+}
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(0x0a0708);
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.2;
+renderer.outputEncoding=THREE.sRGBEncoding;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0x343048, 0x0c0605, 0.75));
+const moon=new THREE.DirectionalLight(0x8a96c0, 0.6); moon.position.set(-60,80,40); scene.add(moon);
+const craterLight=new THREE.PointLight(0xff7a28, 0.6, 220, 2); craterLight.position.set(0,CONE_H+4,0); scene.add(craterLight);
+const chamberLight=new THREE.PointLight(0xff6a20, 1.4, 80, 2); chamberLight.position.copy(CHAMBER); scene.add(chamberLight);
+const flashLight=new THREE.PointLight(0xcfe2ff, 0, 700); flashLight.position.set(0,70,0); scene.add(flashLight);
+
+function softTex(inner,mid){
+  const c=document.createElement('canvas'); c.width=c.height=64;
+  const g=c.getContext('2d');
+  const grd=g.createRadialGradient(32,32,0,32,32,32);
+  grd.addColorStop(0,inner); grd.addColorStop(0.45,mid); grd.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=grd; g.fillRect(0,0,64,64);
+  return new THREE.CanvasTexture(c);
+}
+const moteTex=softTex('rgba(255,255,255,0.7)','rgba(255,255,255,0.22)');
+
+/* ---------- night sky + stars ---------- */
+{
+  const n=1100, pos=new Float32Array(n*3);
+  for(let i=0;i<n;i++){
+    const r=600+Math.random()*600, th=Math.random()*Math.PI*2, ph=Math.acos(2*Math.random()-1);
+    pos[i*3]=r*Math.sin(ph)*Math.cos(th); pos[i*3+1]=Math.abs(r*Math.cos(ph))*0.9+20; pos[i*3+2]=r*Math.sin(ph)*Math.sin(th);
+  }
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  scene.add(new THREE.Points(g,new THREE.PointsMaterial({color:0x9aa6cc,size:1.4,transparent:true,opacity:0.75,fog:false})));
+}
+
+/* ---------- terrain: the cone (double-sided so interior shots see walls) ---------- */
+{
+  const rockTex=(()=>{ const c=document.createElement('canvas'); c.width=c.height=256;
+    const g=c.getContext('2d'); g.fillStyle='#241d18'; g.fillRect(0,0,256,256);
+    for(let i=0;i<3200;i++){ g.fillStyle=Math.random()<0.5?'#2e251c':'#1a140f';
+      g.globalAlpha=0.25+Math.random()*0.4;
+      g.fillRect(Math.random()*256,Math.random()*256,2+Math.random()*6,1+Math.random()*4); }
+    const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(6,3); return t; })();
+  const pts=[];
+  for(let i=0;i<=18;i++){
+    const f=i/18;
+    const r=BASE_R+(CRATER_R-BASE_R)*Math.pow(f,0.72); // concave volcano profile
+    pts.push(new THREE.Vector2(r, f*CONE_H));
+  }
+  const geo=new THREE.LatheGeometry(pts,56);
+  { // roughen the slopes
+    const p=geo.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+      const j=(Math.sin(x*0.7+z*1.1)+Math.sin(z*0.5-x*0.9))*0.55*(1-y/CONE_H);
+      p.setXYZ(i,x+j*0.6,y+Math.abs(j)*0.4,z+j*0.6);
+    }
+    geo.computeVertexNormals();
+  }
+  const cone=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({
+    map:rockTex,color:0x9a8d80,roughness:1,metalness:0,side:THREE.DoubleSide}));
+  scene.add(cone);
+  const ground=new THREE.Mesh(new THREE.CircleGeometry(800,48),
+    new THREE.MeshStandardMaterial({map:rockTex,color:0x6f675e,roughness:1}));
+  ground.rotation.x=-Math.PI/2; ground.position.y=0.02; scene.add(ground);
+  // crater glow disc — the throat, seen from outside
+  const glow=new THREE.Mesh(new THREE.CircleGeometry(CRATER_R*0.92,32),
+    new THREE.MeshBasicMaterial({color:0xff5a14,transparent:true,opacity:0.85}));
+  glow.rotation.x=-Math.PI/2; glow.position.y=CONE_H+0.25; scene.add(glow);
+  window.__craterGlow=glow;
+}
+
+/* ---------- chamber shell (visible only from inside) ---------- */
+{
+  const shell=new THREE.Mesh(new THREE.SphereGeometry(CHAMBER_R+3,32,24),
+    new THREE.MeshStandardMaterial({color:0x35251c,roughness:1,side:THREE.BackSide,
+      emissive:0x4a1606,emissiveIntensity:0.5}));
+  shell.position.copy(CHAMBER); scene.add(shell);
+}
+
+/* ---------- particle helpers ---------- */
+function makePoints(n,size,color,opacity,additive){
+  const pos=new Float32Array(n*3);
+  for(let i=0;i<n;i++) pos[i*3+1]=-9999;
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  const pts=new THREE.Points(g,new THREE.PointsMaterial({color,size,sizeAttenuation:true,map:moteTex,
+    transparent:true,opacity,blending:additive?THREE.AdditiveBlending:THREE.NormalBlending,depthWrite:false}));
+  pts.frustumCulled=false; scene.add(pts);
+  return {pts,pos,n};
+}
+
+/* magma convection in the chamber */
+const magma=makePoints(3600,1.1,0xff7a22,0.28,true);
+{
+  magma.st=new Float32Array(magma.n*4); // th, r, y, spd
+  for(let i=0;i<magma.n;i++){
+    magma.st[i*4]=Math.random()*Math.PI*2;
+    magma.st[i*4+1]=Math.pow(Math.random(),0.6)*CHAMBER_R*0.82;
+    magma.st[i*4+2]=(Math.random()*2-1)*CHAMBER_R*0.8;
+    magma.st[i*4+3]=0.3+Math.random()*0.5;
+  }
+}
+function stepMagma(dt,t,build){
+  const st=magma.st,pos=magma.pos;
+  for(let i=0;i<magma.n;i++){
+    let th=st[i*4], r=st[i*4+1], y=st[i*4+2];
+    th+=dt*st[i*4+3]*(0.5+build*0.9);
+    y+=Math.sin(t*0.4+th*2)*dt*1.6*(0.6+build);
+    const rr=Math.sqrt(Math.max(0,CHAMBER_R*CHAMBER_R-y*y))*0.96;
+    if(r>rr)r=rr;
+    st[i*4]=th; st[i*4+2]=Math.max(-CHAMBER_R*0.85,Math.min(CHAMBER_R*0.85,y));
+    pos[i*3]=CHAMBER.x+Math.cos(th)*r;
+    pos[i*3+1]=CHAMBER.y+st[i*4+2];
+    pos[i*3+2]=CHAMBER.z+Math.sin(th)*r;
+  }
+  magma.pts.geometry.attributes.position.needsUpdate=true;
+}
+
+/* gas bubbles — nucleate during the build, race up the conduit */
+const bubbles=makePoints(900,0.9,0xffd9a8,0.85,true);
+{
+  bubbles.st=new Float32Array(bubbles.n*4); // th, r, y, vy   (y<-900 = dormant)
+  for(let i=0;i<bubbles.n;i++) bubbles.st[i*4+2]=-9999;
+}
+function stepBubbles(dt,build,erupt){
+  const st=bubbles.st,pos=bubbles.pos;
+  const spawn=(build*26+erupt*60)*dt;
+  let toSpawn=Math.floor(spawn)+(Math.random()<spawn%1?1:0);
+  for(let i=0;i<bubbles.n;i++){
+    let y=st[i*4+2];
+    if(y<-900){
+      if(toSpawn>0){ toSpawn--;
+        st[i*4]=Math.random()*Math.PI*2;
+        st[i*4+1]=Math.random()*CHAMBER_R*0.7;
+        st[i*4+2]=CHAMBER.y-CHAMBER_R*0.6+Math.random()*4;
+        st[i*4+3]=2.5+Math.random()*2;
+        if(Math.random()<0.18) blip();
+      } else continue;
+    }
+    let th=st[i*4], r=st[i*4+1], vy=st[i*4+3];
+    vy+=dt*(3+8*erupt);                       // gas expands → accelerates
+    y+=vy*dt;
+    const inConduit=y>CHAMBER.y+CHAMBER_R*0.5;
+    if(inConduit) r=Math.min(r,1.9);          // squeezed into the throat
+    th+=dt*(inConduit?3.2:0.8);
+    if(y>CONE_H-1){ st[i*4+2]=-9999; pos[i*3+1]=-9999; continue; }
+    st[i*4]=th; st[i*4+1]=r; st[i*4+2]=y; st[i*4+3]=vy;
+    pos[i*3]=Math.cos(th)*r; pos[i*3+1]=y; pos[i*3+2]=Math.sin(th)*r;
+  }
+  bubbles.pts.geometry.attributes.position.needsUpdate=true;
+}
+
+/* lava bombs — ballistic fountain */
+const bombs=makePoints(700,2.5,0xffa642,0.95,true);
+{
+  bombs.st=new Float32Array(bombs.n*6); // x,y,z,vx,vy,vz  (y<-900 dormant)
+  for(let i=0;i<bombs.n;i++) bombs.st[i*6+1]=-9999;
+}
+function stepBombs(dt,erupt){
+  const st=bombs.st,pos=bombs.pos;
+  const spawn=erupt*135*dt;
+  let toSpawn=Math.floor(spawn)+(Math.random()<spawn%1?1:0);
+  for(let i=0;i<bombs.n;i++){
+    let y=st[i*6+1];
+    if(y<-900){
+      if(toSpawn>0){ toSpawn--;
+        const a=Math.random()*Math.PI*2, tilt=Math.random()*0.34;
+        const sp=22+Math.random()*16;
+        st[i*6]=(Math.random()-0.5)*2.5; st[i*6+1]=CONE_H+1; st[i*6+2]=(Math.random()-0.5)*2.5;
+        st[i*6+3]=Math.cos(a)*Math.sin(tilt)*sp;
+        st[i*6+4]=Math.cos(tilt)*sp;
+        st[i*6+5]=Math.sin(a)*Math.sin(tilt)*sp;
+      } else continue;
+    }
+    st[i*6+4]-=26*dt;
+    st[i*6]+=st[i*6+3]*dt; st[i*6+1]+=st[i*6+4]*dt; st[i*6+2]+=st[i*6+5]*dt;
+    // crude terrain test: below the cone surface or the plain → die out
+    const rr=Math.sqrt(st[i*6]*st[i*6]+st[i*6+2]*st[i*6+2]);
+    const terra=rr>BASE_R?0:CONE_H*Math.pow(Math.max(0,1-rr/BASE_R),1.4);
+    if(st[i*6+1]<Math.max(0.4,terra)&&st[i*6+4]<0){ st[i*6+1]=-9999; pos[i*3+1]=-9999; continue; }
+    pos[i*3]=st[i*6]; pos[i*3+1]=st[i*6+1]; pos[i*3+2]=st[i*6+2];
+  }
+  bombs.pts.geometry.attributes.position.needsUpdate=true;
+}
+
+/* ash column — rises, spreads into an anvil, fades */
+const ash=makePoints(3000,4.6,0x5c544d,0.45,false);
+{
+  ash.st=new Float32Array(ash.n*5); // x,y,z,age,seed
+  for(let i=0;i<ash.n;i++) ash.st[i*5+1]=-9999;
+}
+function stepAsh(dt,t,erupt){
+  const st=ash.st,pos=ash.pos;
+  const spawn=erupt*120*dt;
+  let toSpawn=Math.floor(spawn)+(Math.random()<spawn%1?1:0);
+  for(let i=0;i<ash.n;i++){
+    let y=st[i*5+1];
+    if(y<-900){
+      if(toSpawn>0){ toSpawn--;
+        st[i*5]=(Math.random()-0.5)*4; st[i*5+1]=CONE_H+2; st[i*5+2]=(Math.random()-0.5)*4;
+        st[i*5+3]=0; st[i*5+4]=Math.random()*Math.PI*2;
+      } else continue;
+    }
+    const age=st[i*5+3]+=dt;
+    if(age>26){ st[i*5+1]=-9999; pos[i*3+1]=-9999; continue; }
+    const rise=y<58?(9-Math.min(7,age*0.5)):1.2;   // jet, then loft
+    y+=rise*dt;
+    const out=y>52?6.5:0.9;                          // anvil spread
+    const th=st[i*5+4]+t*0.12;
+    st[i*5]+=Math.cos(th)*out*dt+(Math.random()-0.5)*dt*2;
+    st[i*5+2]+=Math.sin(th)*out*dt+(Math.random()-0.5)*dt*2;
+    st[i*5+1]=y;
+    pos[i*3]=st[i*5]; pos[i*3+1]=y; pos[i*3+2]=st[i*5+2];
+  }
+  ash.pts.geometry.attributes.position.needsUpdate=true;
+}
+
+/* volcanic lightning in the ash column */
+const bolts=[];
+for(let i=0;i<2;i++){
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(10*3),3));
+  const l=new THREE.Line(g,new THREE.LineBasicMaterial({color:0xdceeff,transparent:true,opacity:0,fog:false}));
+  l.frustumCulled=false; scene.add(l); bolts.push({line:l,ttl:0});
+}
+function strike(){
+  const b=bolts.find(x=>x.ttl<=0); if(!b) return;
+  const a=Math.random()*Math.PI*2, r=4+Math.random()*12;
+  let x=Math.cos(a)*r, z=Math.sin(a)*r, y=66+Math.random()*12;
+  const p=b.line.geometry.attributes.position.array;
+  for(let k=0;k<10;k++){
+    p[k*3]=x; p[k*3+1]=y; p[k*3+2]=z;
+    x+=(Math.random()-0.5)*6; z+=(Math.random()-0.5)*6; y-=(24+Math.random()*6)/9;
+  }
+  b.line.geometry.attributes.position.needsUpdate=true;
+  b.ttl=0.12+Math.random()*0.08;
+  flashLight.intensity=2.2;
+  if(started) thunderCrack(0.25+Math.random()*0.5);
+}
+let strikeT=2;
+
+/* ============================================================
+   LABEL ENGINE — timed in-canvas callouts (captured in av mode)
+   ?labels=0 disables · reuse this block for the Inside-X series
+   ============================================================ */
+const labelsOn=PARAMS.get('labels')!=='0';
+const label={alpha:0,target:0,cur:''};
+{
+  label.canvas=document.createElement('canvas'); label.canvas.width=1024; label.canvas.height=224;
+  label.tex=new THREE.CanvasTexture(label.canvas);
+  const m=new THREE.SpriteMaterial({map:label.tex,transparent:true,opacity:0,depthWrite:false,depthTest:false});
+  label.sprite=new THREE.Sprite(m);
+  label.sprite.position.set(0,-3.0,-10);
+  label.sprite.scale.set(8.4,1.84,1);
+  camera.add(label.sprite);
+}
+function setLabel(title,sub){
+  if(!labelsOn||label.cur===title) return;
+  label.cur=title;
+  const g=label.canvas.getContext('2d');
+  g.clearRect(0,0,1024,224);
+  g.textAlign='center';
+  g.font='600 58px "Cormorant Garamond", Georgia, serif';
+  g.shadowColor='rgba(255,138,60,0.55)'; g.shadowBlur=22;
+  g.fillStyle='rgba(248,238,224,0.97)';
+  g.fillText(title.toUpperCase(),512,84,980);
+  g.shadowBlur=0;
+  g.font='300 30px Inter, sans-serif';
+  g.fillStyle='rgba(196,202,224,0.85)';
+  g.fillText(sub,512,150,980);
+  label.tex.needsUpdate=true;
+  label.target=1;
+}
+function hideLabel(){ label.target=0; label.cur=''; }
+
+/* ============================================================
+   CAMERA — phase-locked tour: chamber → conduit → eruption → wide
+   ============================================================ */
+const director={
+  mode:(PARAMS.get('cam')||'auto').toUpperCase(),
+  shot:'', pos:new THREE.Vector3(0,14,98), look:new THREE.Vector3(0,18,0), shake:0
+};
+if(!['AUTO','CHAMBER','CONDUIT','ERUPT','WIDE'].includes(director.mode)) director.mode='AUTO';
+const npName=document.getElementById('npName');
+const _dp=new THREE.Vector3(), _dl=new THREE.Vector3();
+function shotForCycle(tc){
+  if(tc<9.5) return 'chamber';
+  if(tc<17)  return 'conduit';
+  if(tc<24)  return 'erupt';
+  return 'wide';
+}
+const INTERIOR={chamber:1,conduit:1};
+function updateDirector(dt,elapsed,tc,ph){
+  const d=director;
+  const want=d.mode==='AUTO'?shotForCycle(tc):d.mode.toLowerCase();
+  if(want!==d.shot){
+    const cut=INTERIOR[want]||INTERIOR[d.shot]; // hard cut through rock, never a dolly
+    d.shot=want;
+    npName.textContent={chamber:'Magma chamber',conduit:'The conduit',erupt:'Eruption',wide:'The ash column'}[want];
+    if(want==='chamber') setLabel('The magma chamber','8 km down — gas stays dissolved while the pressure holds');
+    else if(want==='conduit') setLabel('The conduit','pressure falls — bubbles nucleate, expand, and race upward');
+    else if(want==='erupt') setLabel('Eruption','the gas wins: a fountain of lava bombs at 300 km/h');
+    else setLabel('Volcanic lightning','ash grains collide, charge separates — the column makes its own storm');
+    if(cut){ computeShot(d.shot,0,elapsed,tc,_dp,_dl); d.pos.copy(_dp); d.look.copy(_dl); }
+  }
+  computeShot(d.shot,dt,elapsed,tc,_dp,_dl);
+  const lam=2.0;
+  d.pos.lerp(_dp,1-Math.exp(-lam*dt));
+  d.look.lerp(_dl,1-Math.exp(-lam*1.5*dt));
+  camera.position.copy(d.pos);
+  const shakeAmt=0.06+ph.build*0.16+ph.erupt*0.5;
+  d.shake+=(shakeAmt-d.shake)*(1-Math.exp(-2*dt));
+  camera.position.x+=(Math.random()-0.5)*d.shake;
+  camera.position.y+=(Math.random()-0.5)*d.shake*0.8;
+  camera.position.z+=(Math.random()-0.5)*d.shake;
+  camera.lookAt(d.look);
+}
+function computeShot(shot,dt,elapsed,tc,outP,outL){
+  if(shot==='chamber'){
+    const a=elapsed*0.16;
+    outP.set(CHAMBER.x+Math.cos(a)*11.6, CHAMBER.y+Math.sin(elapsed*0.12)*2.4, CHAMBER.z+Math.sin(a)*11.6);
+    outL.copy(CHAMBER);
+  }else if(shot==='conduit'){
+    const f=Math.max(0,Math.min(1,(tc-9.5)/7.5));
+    const y=CHAMBER.y+6+f*(CONE_H-10-CHAMBER.y); // ride from chamber roof to just below the throat
+    outP.set(Math.cos(elapsed*0.5)*1.1, y, Math.sin(elapsed*0.5)*1.1);
+    outL.set(0, y+12, 0);
+  }else if(shot==='erupt'){
+    const a=elapsed*0.04;
+    outP.set(Math.sin(a)*64, 24+Math.sin(elapsed*0.2)*3, Math.cos(a)*64);
+    outL.set(0, CONE_H+13, 0);
+  }else{ // wide
+    const a=elapsed*0.03;
+    outP.set(Math.sin(a)*130, 38, Math.cos(a)*130);
+    outL.set(0, 46, 0);
+  }
+}
+
+/* ============================================================
+   UI
+   ============================================================ */
+const hud=document.getElementById('hud');
+let cursorTimer=null;
+addEventListener('mousemove',()=>{
+  document.body.classList.remove('nocursor');
+  clearTimeout(cursorTimer);
+  cursorTimer=setTimeout(()=>{ if(started) document.body.classList.add('nocursor'); },2400);
+});
+let cycleOffset=T0;
+function start(){
+  if(started) return;
+  started=true;
+  try{ initAudio(); if(ac.state==='suspended') ac.resume(); }catch(e){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h') hud.classList.toggle('ghost');
+  else if(k==='e'){ cycleOffset+= (17-((elapsed+cycleOffset)%CYCLE)+CYCLE)%CYCLE; } // jump to eruption
+  else if(k==='c'){
+    const order=['AUTO','CHAMBER','CONDUIT','ERUPT','WIDE'];
+    director.mode=order[(order.indexOf(director.mode)+1)%order.length];
+  }
+});
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+/* ---------- harness hooks ---------- */
+window.__start=start;
+if(PARAMS.get('hud')==='0') hud.style.display='none';
+if(PARAMS.get('autostart')==='1') setTimeout(start,150);
+
+/* ============================================================
+   MAIN LOOP
+   ============================================================ */
+let last=performance.now(), elapsed=0, boomArmed=true;
+function update(dt){
+  elapsed+=dt;
+  const tc=(elapsed+cycleOffset)%CYCLE;
+  const ph=phases(tc);
+
+  stepMagma(dt,elapsed,ph.build);
+  stepBubbles(dt,ph.build,ph.erupt);
+  stepBombs(dt,ph.erupt);
+  stepAsh(dt,elapsed,ph.erupt);
+
+  // the boom fires once per cycle at eruption onset
+  if(tc>17&&tc<19&&boomArmed){ boomArmed=false; if(started) boom(); }
+  if(tc<17) boomArmed=true;
+
+  // lightning lives in the ash, during + after the eruption
+  if(tc>18.5||tc<2){
+    strikeT-=dt;
+    if(strikeT<=0){ strike(); strikeT=1.1+Math.random()*1.6; }
+  }
+  for(const b of bolts){
+    if(b.ttl>0){ b.ttl-=dt; b.line.material.opacity=Math.max(0,Math.min(1,b.ttl*9)); }
+    else b.line.material.opacity=0;
+  }
+  flashLight.intensity*=Math.exp(-dt*7);
+
+  // glow + lights breathe with the cycle
+  const heat=0.35+ph.build*0.5+ph.erupt*1.4;
+  craterLight.intensity=heat*2.8;
+  chamberLight.intensity=1.0+ph.build*1.2;
+  if(window.__craterGlow) window.__craterGlow.material.opacity=0.45+ph.build*0.25+ph.erupt*0.55;
+
+  if(ac&&started){
+    aud.rumble.gain.value=0.22+ph.build*0.5+ph.erupt*0.55;
+    aud.jet.gain.value=ph.erupt*0.5;
+  }
+  label.alpha+=(label.target-label.alpha)*(1-Math.exp(-3*dt));
+  label.sprite.material.opacity=label.alpha;
+
+  updateDirector(dt,elapsed,tc,ph);
+}
+/* pre-roll 14s so ash/bombs from the previous cycle exist at frame one */
+for(let i=0;i<420;i++) update(1/30);
+elapsed=0; last=performance.now();
+
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000; last=now;
+  if(dt>0.05) dt=0.05;
+  update(dt);
+  renderer.render(scene,camera);
+}
+animate();
+window.__READY__=true;
+} /* end main() */
+</script>
+</body>
+</html>

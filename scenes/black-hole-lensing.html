@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gravity Well — Black Hole Lensing</title>
+<!-- ============================================================
+  GRAVITY WELL — a black hole rendered by integrating bent light:
+  every pixel's ray is stepped through a Schwarzschild-style
+  geodesic approximation (a = -1.5 h² p / r⁵), producing the
+  photon ring, Einstein arcs, the lensed far side of the disk and
+  gravitationally distorted starfield — not a painted effect.
+  Doppler beaming brightens the approaching side of the disk.
+
+  Educational simulation; scales and colors are stylized.
+
+  Params: ?autostart=1 ?seed=N ?hud=0 ?brand=TEXT
+          ?mode=disk|edge|top|plunge|lens
+          ?cam=orbit|locked|tilt|drift
+          ?speed=1 ?quality=1
+  Live keys: 1-5 mode · C camera · H HUD
+   ============================================================ -->
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#020205}
+  body{font-family:Inter,system-ui,Segoe UI,sans-serif;color:#eaf2ff}
+  canvas{display:block;width:100vw;height:100vh}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;background:radial-gradient(circle at 50% 38%,rgba(40,28,12,.5),rgba(2,2,5,.95) 75%);transition:opacity 1s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-size:clamp(38px,7.4vw,96px);line-height:.94;font-weight:950;text-transform:uppercase;letter-spacing:.14em;text-indent:.14em;background:linear-gradient(180deg,#fff,#ffc46b 46%,#7a3f12);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 30px rgba(255,196,107,.3))}
+  #boot .sub{max-width:720px;color:#b3a48c;font-size:clamp(13px,1.7vw,19px);letter-spacing:.07em;line-height:1.55}
+  #boot .start{margin-top:12px;color:#ffd28a;font-size:12px;letter-spacing:.34em;text-indent:.34em;animation:pulse 2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.4}50%{opacity:1}}
+  #hud{position:fixed;left:18px;right:18px;top:18px;z-index:20;display:flex;justify-content:space-between;gap:14px;pointer-events:none;transition:opacity .9s ease}
+  #hud.ghost{opacity:0}
+  .panel{border:1px solid rgba(255,255,255,.13);background:rgba(5,4,8,.55);backdrop-filter:blur(12px);padding:12px 14px;box-shadow:0 18px 60px rgba(0,0,0,.4)}
+  .k{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#a08f72}
+  .v{margin-top:5px;font-size:17px;font-weight:900;letter-spacing:.05em}
+  #keys{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:20;color:#8a7d66;font-size:10px;letter-spacing:.2em;white-space:nowrap;pointer-events:none}
+  #keys span{color:#ffe9c4}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,2,.6) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div class="panel"><div class="k">geodesic raytracer</div><div class="v" id="title">DISK</div></div>
+  <div class="panel"><div class="k">renderer</div><div class="v" id="metric">—</div></div>
+</div>
+<div id="keys"><span>1-5</span> mode&nbsp;&nbsp;|&nbsp;&nbsp;<span>C</span> camera&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span> HUD</div>
+<div id="boot">
+  <h1>GRAVITY WELL</h1>
+  <div class="sub">A black hole drawn by bending light itself — every pixel's ray is integrated through curved spacetime. Photon ring, Einstein arcs, doppler-bright disk. Educational simulation.</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+<canvas id="c"></canvas>
+
+<script>
+const PARAMS=new URLSearchParams(location.search);
+const MODES=['disk','edge','top','plunge','lens'];
+const CAMS=['orbit','locked','tilt','drift'];
+let mode=MODES.includes(PARAMS.get('mode'))?PARAMS.get('mode'):'disk';
+let camMode=CAMS.includes(PARAMS.get('cam'))?PARAMS.get('cam'):'orbit';
+let speed=+(PARAMS.get('speed')||1)||1;
+let quality=Math.max(.4,Math.min(2,+(PARAMS.get('quality')||1)||1));
+let seed=(parseInt(PARAMS.get('seed')||'1',10)||1)>>>0;
+const FIXED=PARAMS.get('fixedstep')==='1';
+const T0=9.3;
+function setText(id,s){const e=document.getElementById(id);if(e)e.textContent=s}
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:34px;left:50%;transform:translateX(-50%);z-index:15;'+
+    'font-family:Georgia,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;'+
+    'text-indent:.3em;color:rgba(255,210,138,.6);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(255,210,138,.3)';
+  document.body.appendChild(b);
+})();
+
+const cv=document.getElementById('c');
+const GLATTR={antialias:false,preserveDrawingBuffer:FIXED};
+let gl=cv.getContext('webgl2',GLATTR);
+const isGL2=!!gl;
+if(!gl)gl=cv.getContext('webgl',GLATTR)||cv.getContext('experimental-webgl',GLATTR);
+function fatal(title,msg){
+  window.__FATAL__=title;window.__READY__=true;
+  const b=document.getElementById('boot');
+  b.querySelector('h1').textContent='NO RENDERER';
+  b.querySelector('.sub').textContent=msg;
+  b.querySelector('.start').textContent=title;
+  throw new Error(title);
+}
+if(!gl)fatal('WEBGL unavailable','This geodesic raytracer needs a WebGL canvas. Use desktop Chrome with hardware acceleration, or record through record_scene.py (software GPU).');
+
+const BEND=quality>=1.3?96:64;
+let iscale=FIXED?Math.min(.95,.62*quality):Math.min(.85,.3*quality);
+
+const VS='attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
+const FS=`precision highp float;
+#define BEND ${BEND}
+uniform vec2 r;uniform float t,md,sd,camf;
+float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7))+sd*.71)*43758.5453);}
+float n2(vec2 p){
+  vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);
+}
+float fbm(vec2 p){return n2(p)*.55+n2(p*2.3)*.3+n2(p*5.1)*.15;}
+vec3 stars(vec3 rd){
+  vec3 col=vec3(0.);
+  for(int l=0;l<2;l++){
+    float sc=l==0?38.:84.;
+    vec2 sph=vec2(atan(rd.z,rd.x)*sc*.5,asin(clamp(rd.y,-1.,1.))*sc);
+    vec2 cell=floor(sph);
+    float st=h21(cell+float(l)*17.);
+    vec2 off=vec2(h21(cell+3.7),h21(cell+9.1));
+    float d=length(fract(sph)-off);
+    float m=smoothstep(.12,.0,d)*step(.93,st);
+    col+=vec3(1.,.93,.85)*m*(.4+h21(cell+5.)*.8)*(l==0?1.:.55);
+  }
+  float band=exp(-abs(rd.y+.22)*3.2);
+  col+=vec3(.07,.07,.12)*band*fbm(vec2(atan(rd.z,rd.x)*3.,rd.y*6.))*.8;
+  col+=vec3(.03,.018,.05)*fbm(vec2(atan(rd.z,rd.x)*2.+9.,rd.y*4.))*.5;
+  return col;
+}
+vec3 diskCol(float rad,float phi,float side,vec3 vdir,vec3 p){
+  float u=(rad-2.6)/(7.8-2.6);
+  float omega=9./pow(rad,1.5);
+  float streak=fbm(vec2(rad*2.1,phi*2.4-omega*t))*.7+fbm(vec2(rad*5.,phi*7.-omega*t*1.6))*.3;
+  streak=pow(streak,1.6)*2.1;
+  vec3 hot=mix(vec3(1.,.97,.92),vec3(1.,.6,.22),smoothstep(0.,.55,u));
+  hot=mix(hot,vec3(.55,.12,.04),smoothstep(.55,1.,u));
+  float beta=clamp(.62/sqrt(max(rad-1.,.4)),0.,.78);
+  vec3 tang=normalize(vec3(-sin(phi),0.,cos(phi)));
+  float dop=1./(1.-beta*dot(tang,-vdir));
+  dop=clamp(dop*dop*dop,.18,4.2);
+  float edgeIn=smoothstep(2.6,3.,rad),edgeOut=smoothstep(7.8,6.4,rad);
+  float bright=(.55+streak)*edgeIn*edgeOut*dop*1.45;
+  return hot*bright*(1.+(1.-u)*2.);
+}
+void main(){
+  vec2 uv=(gl_FragCoord.xy*2.-r)/r.y;
+  float ca=t*.07;
+  float dist=14.5,elev;
+  if(md==1.)elev=.035; else if(md==2.)elev=1.18;
+  else if(md==3.){float k=.5-.5*cos(t*.118);dist=mix(16.,7.4,k);elev=.32+k*.34;}  // dive OVER the disk, never into its glare
+  else elev=.30;
+  if(camf==1.)ca=.8; if(camf==2.)elev+=.22+sin(t*.05)*.1; if(camf==3.){ca=t*.035;dist+=sin(t*.09)*1.6;}
+  vec3 ro=vec3(cos(ca)*cos(elev)*dist,sin(elev)*dist,sin(ca)*cos(elev)*dist);
+  vec3 ta=vec3(0.);
+  vec3 ww=normalize(ta-ro),uu=normalize(cross(vec3(0,1,0),ww)),vv=cross(ww,uu);
+  vec3 rd=normalize(uu*uv.x+vv*uv.y+ww*1.35);
+  vec3 p=ro,v=rd;
+  vec3 col=vec3(0.);
+  float alpha=0.,captured=0.;
+  vec3 ch=cross(p,v);float h2=dot(ch,ch);
+  for(int i=0;i<BEND;i++){
+    float rr=length(p);
+    if(rr<1.04){captured=1.;break;}
+    if(rr>34.&&dot(p,v)>0.)break;
+    float ds=clamp(rr*.16,.045,.42);
+    vec3 a=-1.5*h2*p/pow(rr,5.);
+    vec3 pn=p+v*ds+a*(.5*ds*ds);
+    vec3 vn=normalize(v+a*ds);
+    if(md!=4.&&sign(pn.y)!=sign(p.y)&&abs(p.y)<3.){
+      float f=p.y/(p.y-pn.y);
+      vec3 cp=mix(p,pn,f);
+      float rad=length(cp.xz);
+      if(rad>2.6&&rad<7.8&&alpha<.98){
+        float phi=atan(cp.z,cp.x);
+        vec3 dc=diskCol(rad,phi,sign(p.y),v,cp);
+        float da=clamp(length(dc)*.9,0.,1.)*(1.-alpha);
+        col+=dc*da;alpha+=da*.85;
+      }
+    }
+    p=pn;v=vn;
+  }
+  if(captured<.5&&alpha<.98){
+    vec3 vd=normalize(v);
+    col+=stars(vd)*(1.-alpha);
+    if(md==4.){                                     // bright galaxy exactly behind the hole → Einstein ring
+      vec3 gdir=normalize(-ro);
+      float c=max(dot(vd,gdir),0.);
+      float gal=pow(c,640.)*3.6+pow(c,70.)*.5;
+      col+=(vec3(1.,.9,.74)*gal+vec3(.6,.72,1.)*pow(c,24.)*.16)*(1.-alpha);
+    }
+  }
+  float b=dot(col,vec3(.3,.5,.2));
+  col+=col*b*.4;                                    // cheap bloom lift on hot pixels
+  col=1.-exp(-col*1.15);
+  col=pow(col,vec3(.4545));
+  gl_FragColor=vec4(col,1.);
+}`;
+const BLIT=`precision highp float;varying vec2 v;uniform sampler2D s;uniform vec2 r;uniform float t;
+float g(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233))+t*7.)*43758.5453);}
+void main(){
+  vec2 off=(v-.5)*.002;
+  vec3 c=vec3(texture2D(s,v+off).r,texture2D(s,v).g,texture2D(s,v-off).b);
+  vec3 blur=texture2D(s,v+vec2(.004,0.)).rgb+texture2D(s,v-vec2(.004,0.)).rgb
+           +texture2D(s,v+vec2(0.,.004)).rgb+texture2D(s,v-vec2(0.,.004)).rgb;
+  c+=blur*.25*.35;                                  // soft halo pass
+  float vig=smoothstep(1.6,.45,length((v-.5)*vec2(r.x/r.y,1.)*2.));
+  c*=.32+.68*vig;
+  c+=(g(v*r)-.5)*.02;
+  gl_FragColor=vec4(c,1.);
+}`;
+function compile(vsrc,fsrc){
+  function sh(ty,src){const s=gl.createShader(ty);gl.shaderSource(s,src);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))fatal('SHADER ERROR',gl.getShaderInfoLog(s)||'compile failed');return s}
+  const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vsrc));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fsrc));
+  gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))fatal('PROGRAM ERROR',gl.getProgramInfoLog(p)||'link failed');
+  return p;
+}
+const prog=compile(VS,FS),blit=compile(VS,BLIT);
+const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+function bindAttr(p){const l=gl.getAttribLocation(p,'p');gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,2,gl.FLOAT,false,0,0)}
+const U={r:gl.getUniformLocation(prog,'r'),t:gl.getUniformLocation(prog,'t'),md:gl.getUniformLocation(prog,'md'),sd:gl.getUniformLocation(prog,'sd'),camf:gl.getUniformLocation(prog,'camf')};
+const BU={s:gl.getUniformLocation(blit,'s'),r:gl.getUniformLocation(blit,'r'),t:gl.getUniformLocation(blit,'t')};
+let W=0,H=0,fbo=null,tex=null,fw=0,fh=0;
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  W=Math.floor(innerWidth*dpr);H=Math.floor(innerHeight*dpr);
+  cv.width=W;cv.height=H;
+  fw=Math.max(150,Math.floor(W*iscale));fh=Math.max(260,Math.floor(H*iscale));
+  if(tex)gl.deleteTexture(tex);if(fbo)gl.deleteFramebuffer(fbo);
+  tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,fw,fh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+addEventListener('resize',resize);resize();
+
+/* ---------- audio: abyssal drone + slow riser + accretion hiss ---------- */
+let ac=null,master=null,started=false;
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  master=ac.createGain();master.gain.value=.42;
+  const comp=ac.createDynamicsCompressor();master.connect(comp);comp.connect(ac.destination);
+  [[36,.085],[36.5,.07],[72.3,.025]].forEach(([f,g0])=>{
+    const o=ac.createOscillator();o.type='sine';o.frequency.value=f;
+    const g=ac.createGain();g.gain.value=g0;
+    o.connect(g);g.connect(master);o.start();
+  });
+  const riser=ac.createOscillator();riser.type='sine';
+  const rg=ac.createGain();rg.gain.value=.02;
+  riser.connect(rg);rg.connect(master);riser.start();
+  const lfo=ac.createOscillator(),lg=ac.createGain();
+  lfo.type='sawtooth';lfo.frequency.value=1/26;
+  lg.gain.value=120;lfo.connect(lg);lg.connect(riser.frequency);
+  riser.frequency.value=90;lfo.start();
+  const nbuf=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);
+  const ch=nbuf.getChannelData(0);
+  let a=seed>>>0;
+  for(let i=0;i<ch.length;i++){a=a+0x6D2B79F5|0;let x=Math.imul(a^a>>>15,1|a);x=x+Math.imul(x^x>>>7,61|x)^x;ch[i]=(((x^x>>>14)>>>0)/4294967296)*2-1}
+  const src=ac.createBufferSource();src.buffer=nbuf;src.loop=true;
+  const f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=1400;f.Q.value=.5;
+  const ng=ac.createGain();ng.gain.value=.012;
+  src.connect(f);f.connect(ng);ng.connect(master);src.start();
+}
+
+/* ---------- render core + loop (adaptive internal resolution) ---------- */
+let elapsed=0,last=0,fpsE=30,fpsShown=0,adaptT=0;
+function renderFrame(t){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.viewport(0,0,fw,fh);
+  gl.useProgram(prog);bindAttr(prog);
+  gl.uniform2f(U.r,fw,fh);gl.uniform1f(U.t,t);
+  gl.uniform1f(U.md,MODES.indexOf(mode));gl.uniform1f(U.sd,seed%1000);
+  gl.uniform1f(U.camf,CAMS.indexOf(camMode));
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.viewport(0,0,W,H);
+  gl.useProgram(blit);bindAttr(blit);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.uniform1i(BU.s,0);gl.uniform2f(BU.r,W,H);gl.uniform1f(BU.t,t);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+window.__tick=(dt)=>{elapsed+=dt;renderFrame((elapsed+T0)*speed)};
+function loop(now){
+  requestAnimationFrame(loop);
+  now=now||0;const dt=Math.min(.05,(now-last)/1000||.016);last=now;
+  elapsed+=dt;const t=(elapsed+T0)*speed;
+  fpsE=fpsE*.92+(1/Math.max(dt,.001))*.08;
+  if(now-adaptT>700){adaptT=now;
+    if(fpsE<24&&iscale>.2){iscale=Math.max(.2,iscale*.84);resize()}
+    else if(fpsE>46&&iscale<Math.min(.9,.45*quality+.25)){iscale=Math.min(.9,iscale*1.12);resize()}
+  }
+  if(now-fpsShown>500){fpsShown=now;setText('metric',(isGL2?'WEBGL2':'WEBGL1')+' · '+BEND+' GEODESIC STEPS · '+Math.round(fpsE)+' FPS')}
+  renderFrame(t);
+}
+function start(){
+  if(started)return;started=true;
+  try{initAudio();if(ac&&ac.state==='suspended')ac.resume()}catch(e){console.warn('audio disabled',e)}
+  document.getElementById('boot').classList.add('gone');
+  if(PARAMS.get('hud')!=='0'){const h=document.getElementById('hud');h.classList.remove('ghost');setTimeout(()=>h.classList.add('ghost'),4200)}
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='h')document.getElementById('hud').classList.toggle('ghost');
+  if(k==='c')camMode=CAMS[(CAMS.indexOf(camMode)+1)%CAMS.length];
+  const i='12345'.indexOf(k);
+  if(i>=0){mode=MODES[i];setText('title',mode.toUpperCase())}
+});
+if(PARAMS.get('hud')==='0'){document.getElementById('hud').style.display='none';document.getElementById('keys').style.display='none'}
+if(PARAMS.get('autostart')==='1')setTimeout(start,120);
+window.__start=start;
+setText('title',mode.toUpperCase());
+if(!FIXED)requestAnimationFrame(loop);
+window.__READY__=true;
+</script>
+</body>
+</html>

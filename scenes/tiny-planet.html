@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>A Tiny Planet</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#0a0c16}
+  body{font-family:'Inter',sans-serif;color:#e8e6dc;cursor:default}
+  body.nocursor{cursor:none}
+  canvas{display:block}
+  #boot{
+    position:fixed;inset:0;z-index:30;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(14,16,30,.42), rgba(4,5,10,.8) 75%);
+    transition:opacity 1.4s ease;text-align:center;padding:24px;
+  }
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{
+    font-family:'Cormorant Garamond',serif;font-weight:600;
+    font-size:clamp(34px,6.2vw,84px);letter-spacing:.3em;text-indent:.3em;
+    background:linear-gradient(180deg,#fff 18%,#a8c8e8 55%,#3a5a90);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 0 26px rgba(150,190,230,.22));
+  }
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:500;
+    font-size:clamp(15px,2vw,22px);color:#8a93a8;letter-spacing:.12em}
+  #boot .start{margin-top:26px;font-size:12px;letter-spacing:.42em;text-indent:.42em;
+    color:#a8c8e8;animation:pulse 2.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1.2s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+    font-size:10px;letter-spacing:.26em;color:#5a6170;white-space:nowrap}
+  #keys span{color:#8a93a8}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:10;
+    background:radial-gradient(ellipse at center, transparent 55%, rgba(2,3,6,.62) 100%)}
+</style>
+</head>
+<body>
+
+<div id="vig"></div>
+<div id="hud" class="ghost">
+  <div id="keys"><span>H</span>&nbsp;hide</div>
+</div>
+<div id="boot">
+  <h1>A&nbsp;TINY&nbsp;PLANET</h1>
+  <div class="sub">a gardener cloud, one small world, and everything that follows the rain</div>
+  <div class="start">▶&nbsp;&nbsp;CLICK TO BEGIN</div>
+</div>
+
+<script>
+/* ============================================================
+   A TINY PLANET — the little world greens as it turns (2D).
+   Story (then it lives forever):
+     0–6    a bare rock, turning under the stars
+     6–18   the gardener cloud orbits, raining — green follows it
+     14–30  trees sprout where the rain has been
+     30–44  three little houses, smoke, a path
+     44+    the living world: day/night, flowers, returning rain
+   ?t0=SECONDS ?labels=0 ?speed=1 ?autostart=1 ?seed=N ?hud=0 ?brand=
+   ============================================================ */
+const PARAMS=new URLSearchParams(location.search);
+(function(){
+  const s=PARAMS.get('seed'); if(s===null) return;
+  let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+})();
+(function(){
+  const brand=PARAMS.get('brand'); if(!brand) return;
+  const b=document.createElement('div'); b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;'+
+    "font-family:'Cormorant Garamond',serif;font-weight:600;"+
+    'font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;'+
+    'color:rgba(170,200,235,.5);pointer-events:none;white-space:nowrap;'+
+    'text-shadow:0 0 24px rgba(150,190,230,.3)';
+  document.body.appendChild(b);
+})();
+function showFatal(title,msg){
+  window.__FATAL__=title;
+  document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;'+
+    'justify-content:center;background:#0a0c16;color:#e8e6dc;font-family:Inter,sans-serif;'+
+    'text-align:center;padding:32px">'+title+'<br>'+msg+'</div>';
+}
+const T0=PARAMS.has('t0')?Math.max(0,parseFloat(PARAMS.get('t0'))||0):0;
+const SPEED=Math.max(0.2,Math.min(3,parseFloat(PARAMS.get('speed')||'1')));
+const LABELS=PARAMS.get('labels')!=='0';
+function smooth(a,b,x){x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x);}
+function lerp(a,b,x){return a+(b-a)*x;}
+function mixc(c1,c2,x){return [lerp(c1[0],c2[0],x),lerp(c1[1],c2[1],x),lerp(c1[2],c2[2],x)];}
+function css(c,a){return 'rgba('+(c[0]|0)+','+(c[1]|0)+','+(c[2]|0)+','+(a===undefined?1:a)+')';}
+const TAU=Math.PI*2;
+
+/* ---------- the gardener cloud's schedule (pure function) ----------
+   orbits 2.4 times during 6–18s; a longitude is "greened" the first
+   time the cloud passes overhead. */
+const CLOUD={t0:6,t1:18,lon0:-Math.PI/2,revs:2.4};
+function cloudLon(t){ return CLOUD.lon0+((t-CLOUD.t0)/(CLOUD.t1-CLOUD.t0))*CLOUD.revs*TAU; }
+const SECTORS=96;
+const greenedAt=new Array(SECTORS).fill(Infinity);
+for(let t=CLOUD.t0;t<=CLOUD.t1;t+=0.02){
+  const s=((Math.round(cloudLon(t)/TAU*SECTORS)%SECTORS)+SECTORS)%SECTORS;
+  if(greenedAt[s]===Infinity)greenedAt[s]=t;
+}
+for(let i=0;i<SECTORS;i++)if(greenedAt[i]===Infinity)greenedAt[i]=17.9; // stragglers
+function greenF(lon,w){ // 0..1 green at longitude
+  const s=((Math.round(lon/TAU*SECTORS)%SECTORS)+SECTORS)%SECTORS;
+  return smooth(greenedAt[s],greenedAt[s]+4,w);
+}
+
+/* ---------- features pinned to longitudes ---------- */
+let a0=313;const rr=()=>{a0|=0;a0=a0+0x6D2B79F5|0;let t=Math.imul(a0^a0>>>15,1|a0);
+  t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+const trees=[],tufts=[],rocks=[],flowers=[];
+for(let i=0;i<26;i++){
+  const lon=rr()*TAU;
+  trees.push({lon,pine:rr()<0.35,s:0.055+rr()*0.05,
+    birth:(greenedAt[((Math.round(lon/TAU*SECTORS))%SECTORS+SECTORS)%SECTORS]||10)+2+rr()*9,ph:rr()*7});
+}
+for(let i=0;i<40;i++)tufts.push({lon:rr()*TAU,s:0.012+rr()*0.012,ph:rr()*7});
+for(let i=0;i<9;i++)rocks.push({lon:rr()*TAU,s:0.02+rr()*0.025,ph:rr()*7});
+for(let i=0;i<22;i++)flowers.push({lon:rr()*TAU,s:0.008+rr()*0.006,
+  hue:['#e8a0b4','#f0d890','#b8c8f0','#f0f0e8'][(rr()*4)|0],birth:44+rr()*10});
+const HOUSES=[
+  {lon:0.6,birth:30},{lon:2.7,birth:35},{lon:4.6,birth:40},
+].map(h=>({...h,s:0.075,ph:rr()*7}));
+const MILES=[
+  [0,'a bare little world','it turns anyway, the way worlds do'],
+  [6,'the gardener cloud','it waters everything exactly once'],
+  [12,'first green','moss, then grass, then the idea of a meadow'],
+  [22,'the trees ring the world','a forest you can walk around in a minute'],
+  [30,'someone moves in','three houses, a path, a kettle somewhere'],
+  [44,'the living world','lamps at dusk; the cloud comes back when it’s needed'],
+];
+
+/* ============================================================
+   AUDIO — music box over wind; rain while the cloud works
+   ============================================================ */
+let ac=null,master=null,started=false;
+const aud={};
+function noiseBuffer(brown){
+  const len=ac.sampleRate*2.5,buf=ac.createBuffer(1,len,ac.sampleRate);
+  const d=buf.getChannelData(0); let lastV=0;
+  for(let i=0;i<len;i++){
+    const w=Math.random()*2-1;
+    if(brown){ lastV=(lastV+0.02*w)/1.02; d[i]=lastV*3.5; } else d[i]=w;
+  }
+  return buf;
+}
+function layer(brown,type,freq,q){
+  const src=ac.createBufferSource();src.buffer=noiseBuffer(brown);src.loop=true;
+  const f=ac.createBiquadFilter();f.type=type;f.frequency.value=freq;if(q)f.Q.value=q;
+  const g2=ac.createGain();g2.gain.value=0;
+  src.connect(f);f.connect(g2);g2.connect(master);src.start(ac.currentTime);
+  return {g:g2,f};
+}
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-18;comp.ratio.value=3.5;comp.connect(ac.destination);
+  master=ac.createGain();master.gain.value=0.9;master.connect(comp);
+  aud.wind=layer(false,'bandpass',500,0.5);
+  aud.rain=layer(false,'bandpass',2700,0.8);
+}
+function midiToFreq(m){return 440*Math.pow(2,(m-69)/12);}
+function box(midi,vel){ // one music-box tine
+  if(!ac||!started)return;
+  const f=midiToFreq(midi),t=ac.currentTime,dur=1.9;
+  const env=ac.createGain();
+  env.gain.setValueAtTime(0.0001,t);
+  env.gain.exponentialRampToValueAtTime(vel*0.16,t+0.006);
+  env.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  for(const [r2,gg] of [[1,1],[3.9,0.18],[9.3,0.05]]){
+    const o=ac.createOscillator();o.type='sine';o.frequency.value=f*r2;
+    const og=ac.createGain();og.gain.value=gg;
+    o.connect(og);og.connect(env);o.start(t);o.stop(t+dur);
+  }
+  env.connect(master);
+}
+const BOX_SEQ=[76,71,74,69,72,67,71,64, 76,79,74,76,72,74,69,71]; // gentle E-minorish lullaby
+let boxIdx=0;
+function chirp(){
+  if(!ac||!started)return;
+  const t=ac.currentTime,f0=1900+Math.random()*1500;
+  const o=ac.createOscillator();o.type='sine';
+  o.frequency.setValueAtTime(f0,t);
+  o.frequency.exponentialRampToValueAtTime(f0*1.35,t+0.06);
+  o.frequency.exponentialRampToValueAtTime(f0*0.85,t+0.13);
+  const g2=ac.createGain();
+  g2.gain.setValueAtTime(0.0001,t);
+  g2.gain.exponentialRampToValueAtTime(0.03,t+0.012);
+  g2.gain.exponentialRampToValueAtTime(0.0001,t+0.15);
+  const p=ac.createStereoPanner();p.pan.value=(Math.random()*2-1)*0.8;
+  o.connect(g2);g2.connect(p);p.connect(master);o.start(t);o.stop(t+0.17);
+}
+
+/* ============================================================
+   RENDER
+   ============================================================ */
+const cv=document.createElement('canvas');document.body.appendChild(cv);
+const g=cv.getContext('2d');
+if(!g){showFatal('NO 2D CANVAS','This browser refused a 2D context.');}
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio,1.5);W=innerWidth;H=innerHeight;
+  cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';}
+resize();addEventListener('resize',resize);
+
+const SUN_A=-Math.PI*0.30;            // fixed sun up-right
+const ROT=t=>t*(TAU/26);              // one planet day = 26s
+const smokes=[],drops=[],shoots=[];
+function stepParticles(dt,w,cx,cy,R2){
+  const cl=cloudActive(w);
+  if(cl&&Math.random()<dt*90){
+    const lon=cl.lon+(Math.random()-0.5)*0.5;
+    drops.push({lon,r:R2*1.30,v:R2*(0.5+Math.random()*0.3)});
+  }
+  for(let i=drops.length-1;i>=0;i--){
+    const d2=drops[i];d2.r-=d2.v*dt;
+    if(d2.r<R2*1.005)drops.splice(i,1);
+  }
+  for(const h of HOUSES){
+    if(w>h.birth+4&&Math.random()<dt*2.2)
+      smokes.push({lon:h.lon+0.035,r:R2*1.115,drift:(Math.random()-0.5)*0.1,rr:R2*0.006,a:0.4});
+  }
+  for(let i=smokes.length-1;i>=0;i--){
+    const s=smokes[i];s.r+=dt*R2*0.06;s.lon+=dt*s.drift*0.3;s.rr+=dt*R2*0.012;s.a-=dt*0.12;
+    if(s.a<=0)smokes.splice(i,1);
+  }
+  if(Math.random()<dt*0.12)shoots.push({x:Math.random()*W,y:Math.random()*H*0.3,life:0.7,vx:-W*0.5,vy:H*0.12});
+  for(let i=shoots.length-1;i>=0;i--){
+    const s=shoots[i];s.life-=dt;s.x+=s.vx*dt;s.y+=s.vy*dt;
+    if(s.life<=0)shoots.splice(i,1);
+  }
+}
+function cloudActive(w){
+  if(w>=CLOUD.t0&&w<=CLOUD.t1)return {lon:cloudLon(w),amt:1};
+  if(w>50){ // returning showers in the living world
+    const ph=(w-50)%37;
+    if(ph<8)return {lon:CLOUD.lon0+ph*0.8,amt:0.7};
+  }
+  return null;
+}
+function surfPoint(lon,rot,cx,cy,R2,alt){
+  const a=lon+rot;
+  return {x:cx+Math.cos(a)*(R2+alt),y:cy+Math.sin(a)*(R2+alt),a};
+}
+function draw(w,dt){
+  g.setTransform(DPR,0,0,DPR,0,0);
+  const rot=ROT(w);
+  const portrait=H>W;
+  const cx=W/2, cy=H*(portrait?0.52:0.54);
+  const R2=Math.min(W,H)*(portrait?0.30:0.26);
+  /* space */
+  const bg=g.createRadialGradient(cx,cy,R2*0.6,cx,cy,Math.max(W,H)*0.8);
+  bg.addColorStop(0,'#131a2e');bg.addColorStop(1,'#06070e');
+  g.fillStyle=bg;g.fillRect(0,0,W,H);
+  { // stars
+    let a=7;const sr=()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+      t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+    for(let i=0;i<140;i++){
+      const x=sr()*W,y=sr()*H,tw=0.4+0.6*Math.sin(w*1.5+i);
+      g.fillStyle='rgba(210,222,255,'+(0.25+0.45*sr()*tw)+')';
+      g.fillRect(x,y,1.4,1.4);
+    }
+  }
+  for(const s of shoots){
+    g.strokeStyle='rgba(230,240,255,'+s.life+')';g.lineWidth=1.4;
+    g.beginPath();g.moveTo(s.x,s.y);g.lineTo(s.x+W*0.04,s.y-H*0.008);g.stroke();
+  }
+  /* the sun (fixed) and a far moon */
+  const sx=cx+Math.cos(SUN_A)*R2*2.6, sy=cy+Math.sin(SUN_A)*R2*2.6;
+  const sg=g.createRadialGradient(sx,sy,0,sx,sy,R2*0.7);
+  sg.addColorStop(0,'rgba(255,240,200,0.95)');sg.addColorStop(0.25,'rgba(255,214,140,0.4)');sg.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=sg;g.beginPath();g.arc(sx,sy,R2*0.7,0,7);g.fill();
+  const ma=w*0.05+2.5;
+  g.fillStyle='rgba(210,216,228,0.8)';
+  g.beginPath();g.arc(cx+Math.cos(ma)*R2*2.1,cy+Math.sin(ma)*R2*1.7,R2*0.06,0,7);g.fill();
+
+  /* atmosphere */
+  const green=smooth(8,20,w);
+  const atm=g.createRadialGradient(cx,cy,R2*0.95,cx,cy,R2*1.5);
+  atm.addColorStop(0,css(mixc([90,110,140],[110,170,190],green),0.30));
+  atm.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=atm;g.beginPath();g.arc(cx,cy,R2*1.5,0,7);g.fill();
+
+  /* the planet body: rock → patchwork green by longitude */
+  g.fillStyle=css(mixc([92,88,86],[64,62,64],0.3));
+  g.beginPath();g.arc(cx,cy,R2,0,7);g.fill();
+  // green sectors as surface wedges
+  for(let s=0;s<SECTORS;s++){
+    const lon=s/SECTORS*TAU;
+    const gf=greenF(lon,w);
+    if(gf<=0.01)continue;
+    const a1=lon+rot-TAU/SECTORS*0.62, a2=lon+rot+TAU/SECTORS*0.62;
+    g.fillStyle=css(mixc([92,88,86],[84,138,72],gf),1);
+    g.beginPath();g.moveTo(cx,cy);g.arc(cx,cy,R2*0.998,a1,a2);g.closePath();g.fill();
+  }
+  // core shading
+  const core=g.createRadialGradient(cx,cy,R2*0.2,cx,cy,R2);
+  core.addColorStop(0,'rgba(0,0,0,0)');core.addColorStop(0.75,'rgba(0,0,0,0.05)');core.addColorStop(1,'rgba(20,16,24,0.16)');
+  g.fillStyle=core;g.beginPath();g.arc(cx,cy,R2,0,7);g.fill();
+  // craters on still-bare rock
+  for(const rk of rocks){
+    const gf=greenF(rk.lon,w);
+    if(gf>0.7)continue;
+    const p=surfPoint(rk.lon,rot,cx,cy,R2,-R2*rk.s*0.8);
+    g.fillStyle='rgba(50,46,48,'+(0.5*(1-gf))+')';
+    g.beginPath();g.ellipse(p.x,p.y,R2*rk.s,R2*rk.s*0.55,p.a+Math.PI/2,0,7);g.fill();
+  }
+  /* night shadow: soft terminator across the whole disc */
+  {
+    const sh=g.createLinearGradient(cx+Math.cos(SUN_A)*R2,cy+Math.sin(SUN_A)*R2,
+      cx-Math.cos(SUN_A)*R2,cy-Math.sin(SUN_A)*R2);
+    sh.addColorStop(0,'rgba(8,10,22,0)');
+    sh.addColorStop(0.45,'rgba(8,10,22,0.04)');
+    sh.addColorStop(0.68,'rgba(8,10,22,0.34)');
+    sh.addColorStop(1,'rgba(8,10,22,0.58)');
+    g.fillStyle=sh;g.beginPath();g.arc(cx,cy,R2*1.002,0,7);g.fill();
+  }
+  function nightAt(lon){ // 0 day → 1 night for a longitude
+    const a=lon+rot;
+    const d2=Math.cos(a-SUN_A);
+    return smooth(0.25,-0.35,d2);
+  }
+
+  /* surface features (drawn radially) */
+  function local(lon,alt,fn){
+    const p=surfPoint(lon,rot,cx,cy,R2,alt);
+    g.save();g.translate(p.x,p.y);g.rotate(p.a+Math.PI/2);
+    fn(nightAt(lon));g.restore();
+  }
+  for(const t of tufts){
+    const gf=greenF(t.lon,w);if(gf<=0.05)continue;
+    local(t.lon,0,(nt)=>{
+      g.strokeStyle=css(mixc([96,150,84],[40,60,52],nt),0.9*gf);
+      g.lineWidth=Math.max(1,R2*0.008);
+      for(const o of [-1,0,1]){
+        g.beginPath();g.moveTo(o*R2*0.006,0);
+        g.quadraticCurveTo(o*R2*0.01+Math.sin(w*1.8+t.ph)*R2*0.004,-R2*t.s,o*R2*0.014,-R2*t.s*1.4);g.stroke();
+      }
+    });
+  }
+  for(const f of flowers){
+    if(w<f.birth)continue;
+    const grow=smooth(f.birth,f.birth+3,w);
+    local(f.lon,0,(nt)=>{
+      g.strokeStyle='rgba(70,110,70,'+(0.9-nt*0.4)+')';g.lineWidth=Math.max(1,R2*0.006);
+      g.beginPath();g.moveTo(0,0);g.lineTo(0,-R2*f.s*2*grow);g.stroke();
+      g.fillStyle=f.hue;g.globalAlpha=(1-nt*0.55)*grow;
+      for(let k=0;k<5;k++){
+        const a=k/5*TAU+w*0.2;
+        g.beginPath();g.arc(Math.cos(a)*R2*f.s*0.7,-R2*f.s*2*grow+Math.sin(a)*R2*f.s*0.7,R2*f.s*0.5,0,7);g.fill();
+      }
+      g.globalAlpha=1;
+    });
+  }
+  for(const t of trees){
+    if(w<t.birth)continue;
+    const grow=smooth(t.birth,t.birth+7,w);
+    local(t.lon,0,(nt)=>{
+      const hh=R2*t.s*grow*2.2;
+      g.strokeStyle=css(mixc([72,54,42],[34,30,30],nt),1);
+      g.lineWidth=Math.max(1.2,hh*0.09);
+      g.beginPath();g.moveTo(0,0);
+      g.quadraticCurveTo(Math.sin(w*0.8+t.ph)*hh*0.05,-hh*0.5,Math.sin(w*0.8+t.ph)*hh*0.1,-hh);g.stroke();
+      let leaf=mixc([96,156,78],[44,66,60],nt);
+      if(t.pine){
+        g.fillStyle=css(leaf,0.95);
+        for(let k=0;k<3;k++){
+          const yy=-hh*(0.42+k*0.26),ww=hh*(0.42-k*0.1);
+          g.beginPath();g.moveTo(-ww,yy);g.lineTo(ww,yy);g.lineTo(0,yy-hh*0.32);g.closePath();g.fill();
+        }
+      }else{
+        for(const [ox,oy,rr2] of [[0,-1,0.36],[-0.3,-0.8,0.27],[0.3,-0.78,0.28]]){
+          g.fillStyle=css(leaf,0.8);
+          g.beginPath();g.arc(ox*hh*0.5,oy*hh,rr2*hh,0,7);g.fill();
+        }
+      }
+    });
+  }
+  for(const h of HOUSES){
+    if(w<h.birth)continue;
+    const built=smooth(h.birth,h.birth+4,w);
+    local(h.lon,0,(nt)=>{
+      const s=R2*h.s*built;
+      g.fillStyle=css(mixc([128,100,76],[52,44,40],nt),1);
+      g.fillRect(-s*0.5,-s*0.62,s,s*0.62);
+      g.fillStyle=css(mixc([96,66,52],[36,30,30],nt),1);
+      g.beginPath();g.moveTo(-s*0.6,-s*0.62);g.lineTo(s*0.6,-s*0.62);g.lineTo(0,-s*1.12);g.closePath();g.fill();
+      // chimney
+      g.fillStyle=css(mixc([88,80,76],[40,38,38],nt),1);
+      g.fillRect(s*0.18,-s*1.0,s*0.14,s*0.3);
+      // window: lit at night
+      if(built>0.9){
+        if(nt>0.35){
+          g.shadowColor='rgba(255,190,100,0.9)';g.shadowBlur=10*nt;
+          g.fillStyle='rgba(255,200,120,'+(0.85*nt)+')';
+        }else g.fillStyle='rgba(42,38,44,0.9)';
+        g.fillRect(-s*0.18,-s*0.42,s*0.22,s*0.22);
+        g.shadowBlur=0;
+      }
+    });
+  }
+  /* rain drops falling toward the surface */
+  g.strokeStyle='rgba(180,215,245,0.75)';g.lineWidth=Math.max(1,R2*0.008);
+  for(const d2 of drops){
+    const a=d2.lon+rot;
+    const x1=cx+Math.cos(a)*d2.r, y1=cy+Math.sin(a)*d2.r;
+    const x2=cx+Math.cos(a)*(d2.r-R2*0.03), y2=cy+Math.sin(a)*(d2.r-R2*0.03);
+    g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.stroke();
+  }
+  /* the gardener cloud */
+  const cl=cloudActive(w);
+  if(cl){
+    const p=surfPoint(cl.lon,rot,cx,cy,R2,R2*0.34);
+    g.save();g.translate(p.x,p.y);g.rotate(p.a+Math.PI/2);
+    g.fillStyle='rgba(225,230,240,0.92)';
+    for(const [ox,oy,rr2] of [[-0.5,0,0.34],[0,-0.16,0.46],[0.5,0,0.36],[0,0.08,0.4]]){
+      g.beginPath();g.arc(ox*R2*0.22,oy*R2*0.18,rr2*R2*0.13,0,7);g.fill();
+    }
+    g.restore();
+  }
+  /* chimney smoke puffs */
+  for(const s of smokes){
+    const a=s.lon+rot;
+    g.fillStyle='rgba(208,210,216,'+s.a+')';
+    g.beginPath();g.arc(cx+Math.cos(a)*s.r,cy+Math.sin(a)*s.r,s.rr,0,7);g.fill();
+  }
+  /* milestone cards */
+  if(LABELS){
+    let m=null;for(const mm of MILES)if(w>=mm[0])m=mm;
+    if(m){
+      const since=w-m[0];
+      const a=smooth(0.3,1.3,since)*(1-smooth(5.4,6.6,since));
+      if(a>0.01){
+        g.globalAlpha=a;g.textAlign='center';
+        g.fillStyle='rgba(240,238,228,0.96)';
+        g.font='italic 600 '+Math.round(Math.min(W,H)*0.046)+'px "Cormorant Garamond", Georgia, serif';
+        g.fillText(m[1],W/2,H*0.88);
+        g.fillStyle='rgba(180,188,200,0.9)';
+        g.font='300 '+Math.round(Math.min(W,H)*0.019)+'px Inter';
+        g.fillText(m[2],W/2,H*0.915);
+        g.globalAlpha=1;
+      }
+    }
+  }
+}
+
+/* ============================================================
+   UI + MAIN LOOP
+   ============================================================ */
+const hud=document.getElementById('hud');
+let cursorTimer=null;
+addEventListener('mousemove',()=>{
+  document.body.classList.remove('nocursor');
+  clearTimeout(cursorTimer);
+  cursorTimer=setTimeout(()=>{if(started)document.body.classList.add('nocursor');},2400);
+});
+function start(){
+  if(started)return;
+  started=true;
+  try{initAudio();if(ac.state==='suspended')ac.resume();}catch(err){}
+  document.getElementById('boot').classList.add('gone');
+  hud.classList.remove('ghost');
+  setTimeout(()=>hud.classList.add('ghost'),4500);
+}
+addEventListener('pointerdown',start);
+addEventListener('keydown',e=>{ if(e.key.toLowerCase()==='h')hud.classList.toggle('ghost'); });
+window.__start=start;
+if(PARAMS.get('hud')==='0')hud.style.display='none';
+if(PARAMS.get('autostart')==='1')setTimeout(start,150);
+
+let last=performance.now(),elapsed=0,boxT=1.5,chirpT=2;
+{ // settle particles for mid-story starts
+  const cx=innerWidth/2,cy=innerHeight*0.52,R2=Math.min(innerWidth,innerHeight)*0.3;
+  for(let i=0;i<150;i++)stepParticles(1/30,T0+i/30,cx,cy,R2);
+}
+function animate(){
+  requestAnimationFrame(animate);
+  const now=performance.now();
+  let dt=(now-last)/1000;last=now;
+  if(dt>0.05)dt=0.05;
+  elapsed+=dt;
+  const w=elapsed*SPEED+T0;
+  const portrait=H>W;
+  stepParticles(dt*SPEED,w,W/2,H*(portrait?0.52:0.54),Math.min(W,H)*(portrait?0.30:0.26));
+  if(ac&&started){
+    aud.wind.g.gain.value=0.05+0.015*Math.sin(w*0.5);
+    aud.rain.g.gain.value=cloudActive(w)?0.07:Math.max(0,aud.rain.g.gain.value-dt*0.15);
+    boxT-=dt;
+    if(boxT<=0&&w>4){
+      box(BOX_SEQ[boxIdx%BOX_SEQ.length],0.8+Math.random()*0.2);
+      boxIdx++;boxT=1.05+Math.random()*0.25;
+    }
+    chirpT-=dt;
+    if(w>24&&chirpT<=0){chirp();chirpT=1.5+Math.random()*4;}
+  }
+  draw(w,dt*SPEED);
+}
+animate();
+window.__READY__=true;
+</script>
+</body>
+</html>

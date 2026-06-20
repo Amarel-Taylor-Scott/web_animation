@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bridge Resonance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#050814}
+  body{font-family:'Inter',sans-serif;color:#edf3ff}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 42%,rgba(28,42,70,.42),rgba(4,6,14,.86) 76%);transition:opacity 1.2s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:600;font-size:clamp(32px,6vw,84px);letter-spacing:.28em;text-indent:.28em;background:linear-gradient(180deg,#fff 14%,#99ccff 54%,#6b76ff);-webkit-background-clip:text;background-clip;text-fill-color:transparent;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 28px rgba(120,170,255,.26))}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:#96a8c5;letter-spacing:.11em}
+  #boot .start{margin-top:24px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:#99ccff;animation:pulse 2.3s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#66758a;white-space:nowrap}
+  #keys span{color:#b4cbe0}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,0,.68) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost"><div id="keys"><span>1 2 3</span>&nbsp;calm / resonance / stress&nbsp;&nbsp;|&nbsp;&nbsp;<span>W</span>&nbsp;wind pulse&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span>&nbsp;hide</div></div>
+<div id="boot">
+  <h1>RESONANCE</h1>
+  <div class="sub">when the forcing frequency matches the structure, small pushes can become huge motion</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+<script>
+/* Params: ?mode=calm|resonance|stress ?wind=1 ?labels=1 */
+const PARAMS=new URLSearchParams(location.search);
+(function(){const s=PARAMS.get('seed');if(s===null)return;let a=((parseInt(s,10)||1)>>>0);Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};})();
+(function(){const brand=PARAMS.get('brand');if(!brand)return;const b=document.createElement('div');b.textContent=brand;b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;font-family:Cormorant Garamond,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;color:rgba(153,204,255,.5);pointer-events:none;white-space:nowrap;text-shadow:0 0 24px rgba(120,170,255,.3)';document.body.appendChild(b);})();
+function showFatal(title,msg){window.__FATAL__=title;document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#050814;color:#edf3ff;font-family:Inter,sans-serif">'+title+'<br>'+msg+'</div>';}
+const cv=document.createElement('canvas');document.body.appendChild(cv);const g=cv.getContext('2d');if(!g)showFatal('NO 2D CANVAS','This browser refused a 2D context.');
+let W=0,H=0,DPR=1,mode=PARAMS.get('mode')||'resonance';if(!['calm','resonance','stress'].includes(mode))mode='resonance';
+let wind=Math.max(.2,Math.min(2.4,parseFloat(PARAMS.get('wind')||'1.2'))),labels=PARAMS.get('labels')!=='0';
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';g.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener('resize',resize);resize();
+let elapsed=0,amp=.02,windPulse=0;const cars=[];for(let i=0;i<18;i++)cars.push({x:Math.random(),v:.04+Math.random()*.08,c:['#ffcc66','#89d6ff','#ff7777'][i%3]});
+let ac=null,master=null,started=false,creakGain=null,osc=null;
+function noiseBuffer(){const len=ac.sampleRate*2,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=Math.random()*2-1;return buf;}
+function initAudio(){ac=new (window.AudioContext||window.webkitAudioContext)();const comp=ac.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=4;comp.connect(ac.destination);master=ac.createGain();master.gain.value=.86;master.connect(comp);const t=ac.currentTime;osc=ac.createOscillator();osc.type='sine';osc.frequency.value=44;creakGain=ac.createGain();creakGain.gain.value=.08;osc.connect(creakGain);creakGain.connect(master);osc.start(t);const n=ac.createBufferSource();n.buffer=noiseBuffer();n.loop=true;const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=740;const ng=ac.createGain();ng.gain.value=.025;n.connect(bp);bp.connect(ng);ng.connect(master);n.start(t);}
+function pulse(){windPulse=1; if(ac&&started){const t=ac.currentTime;const o=ac.createOscillator();o.type='triangle';o.frequency.value=140;const gain=ac.createGain();gain.gain.setValueAtTime(.12,t);gain.gain.exponentialRampToValueAtTime(.001,t+.5);o.connect(gain);gain.connect(master);o.start(t);o.stop(t+.55);}}
+function deckY(x){const base=H*.52;const n=mode==='calm'?1:2;return base+Math.sin(x*Math.PI*n+elapsed*(mode==='resonance'?4.2:2.1))*amp*H*Math.sin(x*Math.PI);}
+function step(dt){elapsed+=dt;const target=(mode==='calm'?.01:mode==='resonance'?.09:.13)*(wind+windPulse);amp+=(target-amp)*dt*.55;windPulse=Math.max(0,windPulse-dt*.25);for(const c of cars){c.x+=c.v*dt*(mode==='resonance'?.65:1);if(c.x>1.03)c.x=-.03;}if(creakGain)creakGain.gain.value=.04+amp*1.8;if(osc)osc.frequency.value=35+amp*120;}
+function draw(){
+  const bg=g.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#091226');bg.addColorStop(.64,'#0c1320');bg.addColorStop(1,'#050814');g.fillStyle=bg;g.fillRect(0,0,W,H);
+  g.strokeStyle='rgba(120,170,230,.15)';for(let i=0;i<18;i++){const y=H*(.18+i*.035)+(Math.sin(elapsed+i)*amp*120);g.beginPath();g.moveTo(0,y);g.lineTo(W,y+Math.sin(i)*20);g.stroke();}
+  const left=W*.18,right=W*.82,top=H*.22,base=H*.68;
+  g.strokeStyle='rgba(180,205,230,.65)';g.lineWidth=4;g.beginPath();g.moveTo(left,base);g.lineTo(left,top);g.moveTo(right,base);g.lineTo(right,top);g.stroke();
+  g.strokeStyle='rgba(180,205,230,.35)';g.lineWidth=2;for(let i=0;i<=34;i++){const t=i/34,x=left+t*(right-left),y=deckY(t);g.beginPath();g.moveTo(x,top+Math.sin(t*Math.PI)*H*.07);g.lineTo(x,y);g.stroke();}
+  g.strokeStyle='rgba(230,240,255,.8)';g.lineWidth=5;g.beginPath();for(let i=0;i<=120;i++){const t=i/120,x=left+t*(right-left),y=deckY(t);if(i)g.lineTo(x,y);else g.moveTo(x,y);}g.stroke();
+  g.globalCompositeOperation='lighter';
+  if(mode==='stress'){for(let i=0;i<45;i++){const t=i/44,x=left+t*(right-left),y=deckY(t);const hot=Math.abs(Math.sin(t*Math.PI*2+elapsed*4))*amp*8;g.fillStyle='rgba(255,'+(130+hot*80|0)+',50,'+Math.min(.55,hot*.15)+')';g.beginPath();g.arc(x,y,4+hot*5,0,7);g.fill();}}
+  g.globalCompositeOperation='source-over';
+  for(const c of cars){const x=left+c.x*(right-left),y=deckY(c.x)-9;g.fillStyle=c.c;g.fillRect(x-10,y-5,20,8);g.fillStyle='#10151e';g.fillRect(x-7,y+3,4,4);g.fillRect(x+4,y+3,4,4);}
+  if(labels){g.fillStyle='rgba(237,243,255,.9)';g.font='600 '+Math.max(15,W*.018)+'px Inter,sans-serif';g.fillText(mode==='stress'?'STRESS HOTSPOTS DURING RESONANCE':'BRIDGE RESONANCE DEMO',32,48);g.fillStyle='rgba(180,205,225,.82)';g.font='500 '+Math.max(12,W*.012)+'px Inter,sans-serif';g.fillText('periodic wind input -> standing wave -> amplified deck motion',32,76);g.fillText('wind '+wind.toFixed(1)+'x | amplitude '+amp.toFixed(3)+' | mode '+mode,32,H-34);}
+}
+let last=performance.now();function loop(now){requestAnimationFrame(loop);let dt=(now-last)/1000;last=now;if(dt>.05)dt=.05;step(dt);draw();}
+function start(){if(started)return;started=true;try{initAudio();if(ac&&ac.state==='suspended')ac.resume();}catch(e){}document.getElementById('boot').classList.add('gone');const hud=document.getElementById('hud');hud.classList.remove('ghost');setTimeout(()=>hud.classList.add('ghost'),4200);}
+addEventListener('pointerdown',start);addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='h')document.getElementById('hud').classList.toggle('ghost');if(k==='w')pulse();if(k==='1')mode='calm';if(k==='2')mode='resonance';if(k==='3')mode='stress';});
+window.__start=start;if(PARAMS.get('hud')==='0')document.getElementById('hud').style.display='none';if(PARAMS.get('autostart')==='1')setTimeout(start,150);requestAnimationFrame(loop);window.__READY__=true;
+</script>
+</body>
+</html>

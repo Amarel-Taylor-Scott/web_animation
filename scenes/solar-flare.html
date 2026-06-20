@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Solar Flare</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#030206}
+  body{font-family:'Inter',sans-serif;color:#fff0d6}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 42%,rgba(95,34,8,.42),rgba(3,2,6,.86) 76%);transition:opacity 1.2s ease}
+  #boot.gone{opacity:0;pointer-events:none}
+  #boot h1{font-family:'Cormorant Garamond',serif;font-weight:600;font-size:clamp(36px,7vw,96px);letter-spacing:.32em;text-indent:.32em;background:linear-gradient(180deg,#fff 14%,#ffd05c 50%,#ff4b18);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 32px rgba(255,92,20,.32))}
+  #boot .sub{font-family:'Cormorant Garamond',serif;font-style:italic;font-size:clamp(15px,2vw,22px);color:#d8a076;letter-spacing:.11em}
+  #boot .start{margin-top:24px;font-size:12px;letter-spacing:.4em;text-indent:.4em;color:#ffd05c;animation:pulse 2.3s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;transition:opacity 1s ease}
+  #hud.ghost{opacity:0}
+  #keys{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;color:#815d4a;white-space:nowrap}
+  #keys span{color:#e0ad75}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;background:radial-gradient(ellipse at center,transparent 48%,rgba(0,0,0,.7) 100%)}
+</style>
+</head>
+<body>
+<div id="vig"></div>
+<div id="hud" class="ghost"><div id="keys"><span>1 2 3</span>&nbsp;flare / cme / magnetic&nbsp;&nbsp;|&nbsp;&nbsp;<span>F</span>&nbsp;burst&nbsp;&nbsp;|&nbsp;&nbsp;<span>H</span>&nbsp;hide</div></div>
+<div id="boot">
+  <h1>SOLAR&nbsp;FLARE</h1>
+  <div class="sub">magnetic field lines snap and throw plasma into space</div>
+  <div class="start">CLICK TO BEGIN</div>
+</div>
+<script>
+/* Params: ?mode=flare|cme|magnetic ?intensity=1 ?labels=1 */
+const PARAMS=new URLSearchParams(location.search);
+(function(){const s=PARAMS.get('seed');if(s===null)return;let a=((parseInt(s,10)||1)>>>0);Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};})();
+(function(){const brand=PARAMS.get('brand');if(!brand)return;const b=document.createElement('div');b.textContent=brand;b.style.cssText='position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:15;font-family:Cormorant Garamond,serif;font-weight:600;font-size:clamp(24px,3.4vw,44px);letter-spacing:.3em;text-indent:.3em;color:rgba(255,208,92,.5);pointer-events:none;white-space:nowrap;text-shadow:0 0 24px rgba(255,92,20,.3)';document.body.appendChild(b);})();
+function showFatal(title,msg){window.__FATAL__=title;document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;background:#030206;color:#fff0d6;font-family:Inter,sans-serif">'+title+'<br>'+msg+'</div>';}
+const cv=document.createElement('canvas');document.body.appendChild(cv);const g=cv.getContext('2d');if(!g)showFatal('NO 2D CANVAS','This browser refused a 2D context.');
+let W=0,H=0,DPR=1,mode=PARAMS.get('mode')||'flare';if(!['flare','cme','magnetic'].includes(mode))mode='flare';
+const intensity=Math.max(.4,Math.min(2.5,parseFloat(PARAMS.get('intensity')||'1.1'))), labels=PARAMS.get('labels')!=='0';
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';g.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener('resize',resize);resize();
+const particles=[],arcs=[];for(let i=0;i<1600;i++)particles.push({a:Math.random()*7,r:.15+Math.random()*.9,s:.2+Math.random()*1.5,life:Math.random()});
+function burst(){for(let i=0;i<70;i++)arcs.push({a:-.9+Math.random()*1.8,side:Math.random()<.5?-1:1,life:1,len:.45+Math.random()*.55});flareSound();}
+let ac=null,master=null,started=false,humGain=null;
+function noiseBuffer(brown){const len=ac.sampleRate*2.5,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);let last=0;for(let i=0;i<len;i++){const w=Math.random()*2-1;if(brown){last=(last+.02*w)/1.02;d[i]=last*3.5;}else d[i]=w;}return buf;}
+function initAudio(){ac=new (window.AudioContext||window.webkitAudioContext)();const comp=ac.createDynamicsCompressor();comp.threshold.value=-16;comp.ratio.value=4;comp.connect(ac.destination);master=ac.createGain();master.gain.value=.82;master.connect(comp);const t=ac.currentTime;const o=ac.createOscillator();o.type='sawtooth';o.frequency.value=54;const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=360;humGain=ac.createGain();humGain.gain.value=.06;o.connect(lp);lp.connect(humGain);humGain.connect(master);o.start(t);const n=ac.createBufferSource();n.buffer=noiseBuffer(true);n.loop=true;const ng=ac.createGain();ng.gain.value=.04;n.connect(ng);ng.connect(master);n.start(t);}
+function flareSound(){if(!ac||!started)return;const t=ac.currentTime;const o=ac.createOscillator();o.type='triangle';o.frequency.setValueAtTime(160,t);o.frequency.exponentialRampToValueAtTime(620,t+.7);const gain=ac.createGain();gain.gain.setValueAtTime(.001,t);gain.gain.exponentialRampToValueAtTime(.32,t+.08);gain.gain.exponentialRampToValueAtTime(.001,t+1.6);o.connect(gain);gain.connect(master);o.start(t);o.stop(t+1.7);}
+let last=performance.now(),elapsed=0;
+function drawStar(cx,cy,R){
+  const halo=g.createRadialGradient(cx,cy,0,cx,cy,R*1.8);halo.addColorStop(0,'rgba(255,242,170,1)');halo.addColorStop(.34,'rgba(255,129,32,.86)');halo.addColorStop(.72,'rgba(255,63,20,.12)');halo.addColorStop(1,'rgba(255,63,20,0)');g.fillStyle=halo;g.beginPath();g.arc(cx,cy,R*1.8,0,7);g.fill();
+  g.fillStyle='#ff8a24';g.beginPath();g.arc(cx,cy,R,0,7);g.fill();
+  g.globalCompositeOperation='lighter';
+  for(const p of particles){p.a+=.003*p.s*intensity;p.life-=.003;if(p.life<0){p.life=1;p.r=.15+Math.random()*.9;}const rr=R*(.1+p.r),x=cx+Math.cos(p.a+Math.sin(elapsed*.2+p.r*6)*.2)*rr,y=cy+Math.sin(p.a)*rr*.96;g.fillStyle='rgba(255,230,120,'+(.05+.15*p.life)+')';g.fillRect(x,y,1.5+p.s,1.5+p.s);}
+  g.globalCompositeOperation='source-over';
+}
+function draw(){
+  elapsed+=(performance.now()-last)/1000; last=performance.now();
+  g.fillStyle='#030206';g.fillRect(0,0,W,H);
+  const cx=W*.5,cy=H*.56,R=Math.min(W,H)*.26;
+  drawStar(cx,cy,R);
+  if(Math.random()<.012*intensity)burst();
+  g.save();g.translate(cx,cy);g.globalCompositeOperation='lighter';g.lineCap='round';
+  for(let i=arcs.length-1;i>=0;i--){const a=arcs[i];a.life-=.01;if(a.life<=0){arcs.splice(i,1);continue;}const alpha=a.life*.75;g.strokeStyle='rgba(255,230,140,'+alpha+')';g.lineWidth=2+6*a.life;g.beginPath();const base=a.a, side=a.side;for(let k=0;k<26;k++){const t=k/25,ang=base+t*.85*side,rad=R*(.9+t*a.len*(mode==='cme'?1.8:1));const yScale=.95-.15*t;const x=Math.cos(ang)*rad,y=Math.sin(ang)*rad*yScale-t*t*R*.65; if(k)g.lineTo(x,y);else g.moveTo(x,y);}g.stroke();}
+  if(mode==='magnetic'){g.strokeStyle='rgba(120,210,255,.22)';g.lineWidth=1.5;for(let j=-4;j<=4;j++){g.beginPath();for(let k=0;k<80;k++){const t=k/79,ang=-2.7+t*5.4,rad=R*(1.05+.06*j+.2*Math.sin(t*Math.PI));const x=Math.cos(ang)*rad,y=Math.sin(ang)*rad*.55-j*16; if(k)g.lineTo(x,y);else g.moveTo(x,y);}g.stroke();}}
+  g.restore();
+  if(labels){g.fillStyle='rgba(255,240,214,.9)';g.font='600 '+Math.max(15,W*.018)+'px Inter,sans-serif';g.fillText(mode==='cme'?'CORONAL MASS EJECTION':'SOLAR FLARE FIELD LINES',32,48);g.fillStyle='rgba(230,170,110,.82)';g.font='500 '+Math.max(12,W*.012)+'px Inter,sans-serif';g.fillText('twisted magnetic loops reconnect and launch plasma',32,76);g.fillText('mode '+mode+' | intensity '+intensity.toFixed(1)+'x | active arcs '+arcs.length,32,H-34);}
+  if(humGain)humGain.gain.value=.05+.05*intensity+.08*Math.min(1,arcs.length/35);
+  requestAnimationFrame(draw);
+}
+function start(){if(started)return;started=true;try{initAudio();if(ac&&ac.state==='suspended')ac.resume();}catch(e){}document.getElementById('boot').classList.add('gone');const hud=document.getElementById('hud');hud.classList.remove('ghost');setTimeout(()=>hud.classList.add('ghost'),4200);}
+addEventListener('pointerdown',start);addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='h')document.getElementById('hud').classList.toggle('ghost');if(k==='f')burst();if(k==='1')mode='flare';if(k==='2')mode='cme';if(k==='3')mode='magnetic';});
+window.__start=start;if(PARAMS.get('hud')==='0')document.getElementById('hud').style.display='none';if(PARAMS.get('autostart')==='1')setTimeout(start,150);requestAnimationFrame(draw);window.__READY__=true;
+</script>
+</body>
+</html>
