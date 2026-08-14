@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Voxel Harbor HQ</title>
+<!-- HQ realistic voxel COASTAL HARBOR at golden hour. A distinct theme from the
+     inland village: a rocky bay, animated Gerstner-style water voxels, bobbing
+     fishing boats, a rotating lighthouse beam, drifting gulls and chimney smoke.
+     All STATIC voxels are INSTANCED (~20 draw calls); only the moving things are
+     real meshes. Gradient ShaderMaterial sky (fog:false) + hemi + sun + ambient
+     (NOT IBL/PMREM — that renders black here) + gentle bloom. Render headed on a
+     GPU (DISPLAY=:0).
+       ?seed=N ?mood=golden|dawn|night ?cam=tour|wide|orbit|harbor|lighthouse
+       ?secs=N ?hud=0 ?brand=TEXT ?autostart=1 ?fixedstep=1 -->
+<style>*{box-sizing:border-box;margin:0;padding:0}html,body{height:100%;overflow:hidden;background:#0a0d16}
+  body{font-family:system-ui,sans-serif;color:#eef}canvas{display:block}
+  #hud{position:fixed;left:0;right:0;bottom:42px;z-index:20;text-align:center;pointer-events:none}
+  #hud .day{font-size:13px;letter-spacing:.42em;text-indent:.42em;color:#eef;text-shadow:0 2px 16px rgba(0,0,0,.6)}
+  #boot{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:#0a0d16;font-size:13px;letter-spacing:.4em;color:#9ab}#boot.gone{opacity:0;pointer-events:none;transition:opacity 1s}</style></head>
+<body>
+<div id="hud"><div class="day">VOXEL&nbsp;HARBOR</div></div>
+<div id="boot">▶ CLICK TO BEGIN</div>
+<script src="../vendor/three.r128.min.js"></script>
+<script>if(typeof THREE==='undefined'){document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');}</script>
+<script src="../vendor/three.r128.extras.js"></script>
+<script>
+const PARAMS=new URLSearchParams(location.search);const FIXED=PARAMS.get('fixedstep')==='1';
+(function(){const s=PARAMS.get('seed');if(s===null)return;let a=((parseInt(s,10)||1)>>>0);
+  Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};})();
+function showFatal(t){window.__FATAL__=t;const b=document.getElementById('boot');if(b){b.textContent=t;b.style.display='flex';}}
+(function(){const brand=PARAMS.get('brand');if(!brand)return;const b=document.createElement('div');b.textContent=brand;
+  b.style.cssText='position:fixed;bottom:96px;left:50%;transform:translateX(-50%);z-index:15;font-family:Georgia,serif;font-weight:600;font-size:clamp(26px,4vw,52px);letter-spacing:.28em;text-indent:.28em;color:rgba(255,244,224,.6);pointer-events:none;white-space:nowrap;text-shadow:0 2px 30px rgba(0,0,0,.6)';document.body.appendChild(b);})();
+if(typeof THREE==='undefined'){showFatal('3D ENGINE DID NOT LOAD');}else{main();}
+
+function main(){
+const SECS=Math.max(4,parseFloat(PARAMS.get('secs'))||26);
+const CAM=(PARAMS.get('cam')||'tour').toLowerCase();
+let mood=(PARAMS.get('mood')||'golden').toLowerCase();
+// Mood presets: golden-hour sunset, soft dawn, and a moonlit night with lamps.
+const MOODS={
+  golden:{elev:8, azim:108,exp:0.78,sunC:0xffb15a,sunI:2.4,lamp:0.25,beam:0.55,fog:0.0011,fogC:0xe6a866,hemi:0.34,bloom:0.42,
+          sky:[0x244a8c,0xffba60],sea:[0x143a58,0x2f78a8],spec:0xffd79a},
+  dawn:  {elev:5, azim:74, exp:0.74,sunC:0xff9d86,sunI:2.0,lamp:0.4, beam:0.6, fog:0.0015,fogC:0xdda79e,hemi:0.36,bloom:0.46,
+          sky:[0x33437e,0xf2a892],sea:[0x214460,0x3b7796],spec:0xffc8b4},
+  night: {elev:-7,azim:250,exp:0.92,sunC:0x9fb4ff,sunI:0.45,lamp:1.5, beam:1.4, fog:0.0024,fogC:0x0b1430,hemi:0.24,bloom:0.6,
+          sky:[0x05102a,0x16244a],sea:[0x081a30,0x12365a],spec:0x9fb6ff},
+};
+if(!MOODS[mood])mood='golden';const M=MOODS[mood];const HQ=(typeof THREE.Sky!=='undefined'||true);
+
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(46,innerWidth/innerHeight,0.1,4000);
+const renderer=(function(){const A=[{antialias:true,powerPreference:'high-performance'},{antialias:false,failIfMajorPerformanceCaveat:false}];
+  for(const o of A){try{return new THREE.WebGLRenderer(Object.assign({preserveDrawingBuffer:FIXED},o));}catch(e){}}return null;})();
+if(!renderer){showFatal('WEBGL CONTEXT FAILED');return;}
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputEncoding=THREE.sRGBEncoding;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=M.exp;
+document.body.appendChild(renderer.domElement);
+
+const MU=THREE.MathUtils||THREE.Math;
+const sunDir=new THREE.Vector3().setFromSphericalCoords(1,MU.degToRad(90-M.elev),MU.degToRad(M.azim));
+
+/* ---------- gradient sky with a hot sun disc + low haze band ---------- */
+function skyMaterial(){return new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
+  uniforms:{top:{value:new THREE.Color(M.sky[0])},bot:{value:new THREE.Color(M.sky[1])},
+    sunc:{value:new THREE.Color(M.sunC)},sundir:{value:sunDir.clone()}},
+  vertexShader:'varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+  fragmentShader:'uniform vec3 top;uniform vec3 bot;uniform vec3 sunc;uniform vec3 sundir;varying vec3 vP;'+
+    'void main(){vec3 d=normalize(vP);float h=clamp(d.y*0.5+0.5,0.0,1.0);vec3 c=mix(bot,top,pow(h,0.55));'+
+    'float horiz=1.0-abs(d.y);c+=sunc*pow(clamp(horiz,0.0,1.0),3.5)*0.34;'+      // warm horizon band
+    'float s=max(dot(d,normalize(sundir)),0.0);c+=sunc*pow(s,360.0)*2.6;c+=sunc*pow(s,9.0)*0.22;gl_FragColor=vec4(c,1.0);}'});}
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(1700,32,16),skyMaterial()));
+// (No IBL/PMREM — the PMREM of a gradient sky renders black here and poisons PBR
+//  diffuse. Reliable hemi + sun + ambient + a soft fill instead.)
+scene.fog=new THREE.FogExp2(M.fogC,M.fog);
+scene.add(new THREE.HemisphereLight(0xbcd4f2,0x55452f,M.hemi));
+scene.add(new THREE.AmbientLight(0xcfe0f2,0.14));
+const sun=new THREE.DirectionalLight(M.sunC,M.sunI);sun.position.copy(sunDir).multiplyScalar(130);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-0.0005;sun.shadow.normalBias=0.7;
+const scam=sun.shadow.camera;scam.left=-80;scam.right=80;scam.top=80;scam.bottom=-80;scam.near=1;scam.far=480;scene.add(sun);
+if(mood==='night'){const moon=new THREE.DirectionalLight(0x8aa0ff,0.55);moon.position.set(-70,100,-50);scene.add(moon);}
+
+/* ---------- smaller voxels + PBR materials ---------- */
+const C=0.5;const box=new THREE.BoxGeometry(C,C,C);
+function pbr(hex,r,m,opt){return new THREE.MeshStandardMaterial(Object.assign({color:hex,roughness:r,metalness:m||0,flatShading:true},opt||{}));}
+const PAL={
+  rock:[0x7d7568,0.96,0], rock2:[0x6b6356,0.96,0], grass:[0x7aa04a,0.95,0], grass2:[0x6e9542,0.95,0],
+  sand:[0xd8c389,0.96,0], dock:[0x8a5e35,0.92,0], dock2:[0x744d2a,0.92,0], piling:[0x5b3c20,0.94,0],
+  wall:[0xe9ddc6,0.84,0], wall2:[0xd2c0a0,0.84,0], wall3:[0xc7d2d8,0.84,0],
+  roof:[0xb14a3c,0.72,0], roof2:[0x7d3b30,0.72,0], roof3:[0x3f6e7a,0.72,0],
+  lhwhite:[0xf2efe6,0.8,0], lhred:[0xcc4438,0.74,0], hull:[0x9a3d33,0.78,0], hull2:[0x2f5d7a,0.78,0],
+  deck:[0xb98b52,0.9,0], mast:[0x5b3c20,0.92,0], crate:[0x9c7136,0.9,0], stone:[0xb7b0a0,0.95,0],
+};
+const mats={};for(const k in PAL)mats[k]=pbr(...PAL[k]);
+// emissive window glass — lit at dusk/night
+const glass=pbr(0xbfe0ff,0.08,0,{emissive:0xffd28a,emissiveIntensity:M.lamp,flatShading:false});
+const lampMat=pbr(0xffe6b0,0.4,0,{emissive:0xffd07a,emissiveIntensity:Math.max(0.6,M.lamp*1.6)});
+mats.glass=glass;mats.lamp=lampMat;
+
+/* ---------- static voxel collector -> one InstancedMesh per material ---------- */
+const STATIC_MATS=Object.values(mats);
+const SB=new Map();STATIC_MATS.forEach(m=>SB.set(m,[]));
+function S(wx,wy,wz,m){SB.get(m).push([wx,wy,wz]);}    // world-space center of a C-cube
+function rnd(n){return Math.floor(Math.random()*n);}
+
+/* ====================================================================
+   WORLD LAYOUT
+   The bay: water fills the LOW half (x from -HALF..SHORE), land rises to
+   the right (SHORE..HALF) as rocky cliffs + a grassy headland with the town.
+   A stone breakwater juts out into the water; the lighthouse caps it.
+   ==================================================================== */
+const HALF=64;          // half-extent of the world in voxel units (C-cells)
+const SHORE=6;          // x where land meets water (negative x = open sea)
+const SEA_Y=0;          // mean sea surface height (world units)
+
+// ---- island / sea-floor heightmap (rocky terraced coast) ----
+function landHeight(x,z){
+  // x measured in world units; land rises east of the shoreline
+  const sx=(x-SHORE*C);
+  if(sx<0) return null;                       // open water, no land column
+  let h=1.0+sx*0.16;                          // gentle rise inland
+  h+=Math.sin(z*0.18)*0.8+Math.cos(x*0.13+z*0.07)*0.7;   // rolling relief
+  h+=Math.max(0,(sx-7))*0.18;                 // cliffs further inland
+  return Math.max(0.5,h);
+}
+// build terrain columns across the land side
+const landMin=Math.round(SHORE*C/C), landMax=HALF;
+for(let xi=-HALF;xi<=HALF;xi++){
+  for(let zi=-HALF;zi<=HALF;zi++){
+    const wx=xi*C, wz=zi*C;
+    const h=landHeight(wx,wz);
+    if(h===null) continue;
+    const top=Math.round(h/C);
+    for(let yy=0;yy<=top;yy++){
+      const wy=yy*C - 6*C;                    // sink base below sea so cliffs read tall
+      let m;
+      const above=wy/C - (top - 6);
+      if(yy===top){ m = (h>3.4)? (Math.random()<0.5?mats.rock:mats.rock2) : (Math.random()<0.5?mats.grass:mats.grass2); }
+      else if(wy<SEA_Y+0.6 && h<2.2){ m=mats.sand; }     // beach near the waterline
+      else { m=Math.random()<0.5?mats.rock:mats.rock2; }
+      S(wx,wy,wz,m);
+    }
+  }
+}
+// a sandy beach strip right at the waterline
+for(let zi=-HALF;zi<=HALF;zi++){
+  for(let xi=Math.round(SHORE/1);xi<=Math.round(SHORE/1)+3;xi++){
+    if(Math.random()<0.5) S(xi*C,-0.25,zi*C,mats.sand);
+  }
+}
+
+// ---- stone breakwater jetty reaching into the sea, capped by the lighthouse ----
+const JET_Z=-22;                               // z lane of the jetty
+const JET_TIPX=-30;                            // how far out (negative x) it reaches
+for(let wx=SHORE*C; wx>=JET_TIPX*C; wx-=C){
+  for(let dz=-1;dz<=1;dz++){
+    S(wx,-0.25,JET_Z*C+dz*C,mats.stone);
+    S(wx, 0.25,JET_Z*C+dz*C,Math.abs(dz)===1?mats.stone:mats.stone);
+  }
+  // low parapet edge
+  S(wx,0.75,JET_Z*C-2*C,mats.stone);S(wx,0.75,JET_Z*C+2*C,mats.stone);
+}
+const LH_X=JET_TIPX*C, LH_Z=JET_Z*C;           // lighthouse base (world)
+function buildLighthouse(){
+  // tapered round-ish tower in red/white bands, then a lamp room + roof
+  const H=22;
+  for(let y=0;y<H;y++){
+    const rad=Math.max(1.2, 3.0 - y*0.085);    // taper
+    const band=(Math.floor(y/3)%2===0)?mats.lhwhite:mats.lhred;
+    const r2=rad*rad;
+    for(let dx=-3;dx<=3;dx++)for(let dz=-3;dz<=3;dz++){
+      const d=dx*dx+dz*dz;
+      if(d<=r2 && d> (rad-1.1)*(rad-1.1)){      // hollow ring shell
+        S(LH_X+dx*C, (1.0+y*C), LH_Z+dz*C, band);
+      }
+    }
+  }
+  // lamp room (glass ring) + crown
+  const ly=1.0+H*C;
+  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+    if(Math.abs(dx)===1||Math.abs(dz)===1) S(LH_X+dx*C,ly,LH_Z+dz*C,mats.glass);
+  }
+  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++) S(LH_X+dx*C,ly+C,LH_Z+dz*C,mats.lhred);
+  S(LH_X,ly+2*C,LH_Z,mats.lhred);
+  return {x:LH_X,y:ly,z:LH_Z};
+}
+const LH=buildLighthouse();
+
+// ---- harbor town: cottages on the headland, terraced toward the water ----
+function houseCells(){const cells=[],w=4+rnd(3),d=4+rnd(3),h=3+rnd(2);
+  const wm=[mats.wall,mats.wall2,mats.wall3][rnd(3)],rm=[mats.roof,mats.roof2,mats.roof3][rnd(3)];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)for(let z=0;z<d;z++){if(x>0&&x<w-1&&z>0&&z<d-1&&y<h-1)continue;
+    const win=(y===1||y===2)&&(((x===0||x===w-1)&&z%2===1)||((z===0||z===d-1)&&x%2===1));
+    cells.push({x:x-(w-1)/2,y,z:z-(d-1)/2,m:win?glass:wm});}
+  for(let y=0;y<=Math.max(w,d);y++){const x0=Math.round(-(w-1)/2+y),x1=Math.round((w-1)/2-y);if(x0>x1)break;
+    for(let x=x0;x<=x1;x++)for(let z=0;z<d;z++)cells.push({x,y:h+y-1,z:z-(d-1)/2,m:rm});}
+  // chimney (marks a smoke emitter)
+  const cx=Math.round((w-1)/2-1);cells.push({x:cx,y:h+1,z:0,m:mats.stone,chimney:true});
+  return cells.sort((a,b)=>a.y-b.y);}
+const chimneys=[];
+function placeStatic(cells,bx,by,bz){cells.forEach(c=>{S(bx+c.x*C,by+(c.y+0.5)*C,bz+c.z*C,c.m);
+  if(c.chimney) chimneys.push(new THREE.Vector3(bx+c.x*C,by+(c.y+1.0)*C,bz+c.z*C));});}
+// scatter cottages on the land, snapped to terrain height
+const townSpots=[];
+for(let n=0;n<46;n++){
+  const xi=Math.round(SHORE+2+Math.random()*40);
+  const zi=Math.round((Math.random()*2-1)*48);
+  const wx=xi*C, wz=zi*C, h=landHeight(wx,wz);
+  if(h===null||h<1.2) continue;
+  const by=(Math.round(h/C))*C - 6*C;          // sit on the terrain top
+  const key=xi+','+zi;
+  if(townSpots.some(s=>Math.abs(s.xi-xi)<5&&Math.abs(s.zi-zi)<5)) continue;
+  townSpots.push({xi,zi});
+  placeStatic(houseCells(),wx,by,wz);
+}
+
+// ---- wooden docks + pilings out over the water near the town shore ----
+const docks=[];                                 // moored-boat anchor points
+for(let d=0;d<5;d++){
+  const z0=-36+d*16+rnd(3)*0;
+  const len=8+rnd(6);
+  const zc=z0;
+  for(let i=0;i<len;i++){
+    const wx=(SHORE-1-i)*C;
+    S(wx,0.25,zc*C,mats.dock);S(wx,0.25,(zc+1)*C,mats.dock2);
+    if(i%3===0){S(wx,-0.25,zc*C,mats.piling);S(wx,-0.75,zc*C,mats.piling);
+                S(wx,-0.25,(zc+1)*C,mats.piling);}
+  }
+  // lamp post at the dock head
+  const hx=(SHORE-1-len)*C;
+  S(hx,0.75,(zc)*C,mats.piling);S(hx,1.25,(zc)*C,mats.piling);S(hx,1.75,(zc)*C,mats.lamp);
+  docks.push({x:hx,z:zc*C});
+}
+// a few stacked crates on the main dock
+for(let i=0;i<10;i++){const wx=(SHORE-2-rnd(6))*C,wz=(-34+rnd(2))*C;
+  S(wx,0.75,wz,mats.crate);if(Math.random()<0.5)S(wx,1.25,wz,mats.crate);}
+
+/* ---------- build all static InstancedMeshes ---------- */
+{const mtx=new THREE.Matrix4();SB.forEach((arr,m)=>{if(!arr.length)return;const im=new THREE.InstancedMesh(box,m,arr.length);
+  im.castShadow=true;im.receiveShadow=true;arr.forEach((p,i)=>{mtx.makeTranslation(p[0],p[1],p[2]);im.setMatrixAt(i,mtx);});
+  im.instanceMatrix.needsUpdate=true;scene.add(im);});}
+
+/* ====================================================================
+   ANIMATED ELEMENTS (real meshes, updated each frame)
+   ==================================================================== */
+
+// ---- the sea: a grid of water voxels animated with summed Gerstner-ish waves ----
+const SEA_HALF=58;                 // water grid covers the open-water (negative x) side
+const seaCells=[];                 // {x,z} cell centers in world units
+const seaMat=pbr(M.sea[1],0.06,0.18,{transparent:true,opacity:0.96,flatShading:false});
+const deepMat=pbr(M.sea[0],0.1,0.1,{flatShading:false});
+// instanced water — but we MUST move it per-frame, so InstancedMesh + setMatrixAt
+let seaCount=0;
+for(let xi=-SEA_HALF;xi<=Math.round(SHORE);xi++)for(let zi=-SEA_HALF;zi<=SEA_HALF;zi++){
+  // only out over the bay (skip cells deep inside the land mass)
+  const wx=xi*C, h=landHeight(wx,zi*C);
+  if(h!==null && h>1.4 && xi>SHORE-2) continue;
+  seaCells.push([xi*C,zi*C]);seaCount++;
+}
+const seaMesh=new THREE.InstancedMesh(box,seaMat,seaCount);
+seaMesh.receiveShadow=true;seaMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(seaMesh);
+// a single big flat "deep" plane below to hide gaps
+{const pg=new THREE.PlaneGeometry((SEA_HALF*2+8)*C,(SEA_HALF*2+8)*C);
+ const pm=pbr(M.sea[0],0.15,0.05,{flatShading:false});
+ const pl=new THREE.Mesh(pg,pm);pl.rotation.x=-Math.PI/2;pl.position.set((-SEA_HALF*0.5)*C,-0.55,0);pl.receiveShadow=true;scene.add(pl);}
+const seaMtx=new THREE.Matrix4(),seaCol=new THREE.Color(),seaScl=new THREE.Vector3();
+function waveH(x,z,t){
+  // three travelling waves of different directions/length
+  return Math.sin(x*0.35 - t*1.4 + z*0.10)*0.30
+       + Math.sin(x*0.13 + z*0.31 + t*0.9)*0.20
+       + Math.sin(x*0.21 - z*0.18 - t*2.1)*0.10;
+}
+const seaHasColor=true;
+seaMesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(seaCount*3),3);
+
+// ---- fishing boats (bob + drift, moored at docks or anchored in the bay) ----
+function makeBoat(scale){
+  const g=new THREE.Group();
+  const hull=Math.random()<0.5?mats.hull:mats.hull2;
+  const W=4,L=8;
+  // hull: a shallow open box that tapers at bow/stern
+  for(let z=0;z<L;z++){
+    const taper=Math.round(Math.max(0,(Math.abs(z-(L-1)/2)-2)));
+    for(let x=taper;x<W-taper;x++){
+      // floor
+      const me1=new THREE.Mesh(box,mats.deck);me1.position.set((x-(W-1)/2)*C,0,(z-(L-1)/2)*C);me1.castShadow=true;g.add(me1);
+      // sides
+      if(x===taper||x===W-1-taper||z===0||z===L-1){
+        const me2=new THREE.Mesh(box,hull);me2.position.set((x-(W-1)/2)*C,C,(z-(L-1)/2)*C);me2.castShadow=true;g.add(me2);
+      }
+    }
+  }
+  // mast + a small sail-ish block
+  const mast=new THREE.Mesh(box,mats.mast);mast.scale.set(0.5,8,0.5);mast.position.set(0,4*C,0);mast.castShadow=true;g.add(mast);
+  const sail=new THREE.Mesh(box,mats.wall);sail.scale.set(0.4,5,3.2);sail.position.set(0.4,4.2*C,0);g.add(sail);
+  g.scale.setScalar(scale||1);
+  return g;
+}
+const boats=[];
+docks.forEach((d,i)=>{const b=makeBoat(0.9);b.position.set(d.x-2.2,0,d.z+(i%2?1.2:-1.2));b.rotation.y=(Math.random()-0.5)*0.5+Math.PI/2;
+  scene.add(b);boats.push({g:b,bx:b.position.x,bz:b.position.z,ph:Math.random()*6.28,drift:0});});
+// a couple anchored further out, slowly drifting in
+for(let i=0;i<3;i++){const b=makeBoat(1.0);const bx=(-18-i*7)*C,bz=(-10+i*14)*C;b.position.set(bx,0,bz);b.rotation.y=Math.random()*6.28;
+  scene.add(b);boats.push({g:b,bx,bz,ph:Math.random()*6.28,drift:0.12+i*0.04,dir:i%2?1:-1});}
+
+// ---- lighthouse rotating beam (a long additive cone sprite) ----
+const beamMat=new THREE.MeshBasicMaterial({color:M.spec,transparent:true,opacity:M.beam*0.5,
+  blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,fog:false});
+const beamGeo=new THREE.ConeGeometry(3.4,46,16,1,true);
+const beam=new THREE.Mesh(beamGeo,beamMat);
+const beamPivot=new THREE.Group();beamPivot.position.set(LH.x,LH.y,LH.z);
+beam.rotation.z=Math.PI/2;beam.position.x=-23;          // cone axis points outward along -x
+beamPivot.add(beam);scene.add(beamPivot);
+// hot lamp glow at the source
+const lampGlow=new THREE.PointLight(M.spec,M.beam*1.6,34,2);lampGlow.position.set(LH.x,LH.y,LH.z);scene.add(lampGlow);
+const lampCore=new THREE.Mesh(new THREE.SphereGeometry(0.32,10,10),new THREE.MeshBasicMaterial({color:0xfff4d6,fog:false}));
+lampCore.position.set(LH.x,LH.y,LH.z);scene.add(lampCore);
+
+// ---- chimney smoke (soft drifting sprites) ----
+function smokeTex(){const cv=document.createElement('canvas');cv.width=cv.height=64;const g=cv.getContext('2d');
+  const rg=g.createRadialGradient(32,32,1,32,32,30);rg.addColorStop(0,'rgba(230,230,235,0.9)');rg.addColorStop(1,'rgba(230,230,235,0)');
+  g.fillStyle=rg;g.beginPath();g.arc(32,32,30,0,6.29);g.fill();return new THREE.CanvasTexture(cv);}
+const SMK=smokeTex();const smokes=[];
+chimneys.slice(0,8).forEach(c=>{const parts=[];for(let i=0;i<7;i++){
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:SMK,color:0xcfd2d6,transparent:true,opacity:0.0,depthWrite:false,fog:true}));
+  sp.position.copy(c);scene.add(sp);parts.push({sp,t:i/7,base:c.clone(),sway:Math.random()*6.28});}
+  smokes.push(parts);});
+
+// ---- drifting gulls (small white V-sprites circling the harbor) ----
+const gullTex=(function(){const cv=document.createElement('canvas');cv.width=cv.height=32;const g=cv.getContext('2d');
+  g.strokeStyle='rgba(245,245,250,0.95)';g.lineWidth=3;g.beginPath();g.moveTo(4,20);g.lineTo(16,11);g.lineTo(28,20);g.stroke();
+  return new THREE.CanvasTexture(cv);})();
+const gulls=[];for(let i=0;i<10;i++){const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:gullTex,color:0xffffff,transparent:true,opacity:0.9,depthWrite:false,fog:true}));
+  sp.scale.setScalar(1.6);scene.add(sp);gulls.push({sp,r:8+Math.random()*22,a:Math.random()*6.28,sp2:0.25+Math.random()*0.5,
+    cx:(-8+Math.random()*10)*C,cz:(Math.random()*2-1)*30,y:8+Math.random()*10,wing:Math.random()*6.28});}
+
+/* ---------- camera ---------- */
+function sm(t){return t*t*(3-2*t);}
+function L(a,b,t){return new THREE.Vector3(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t);}
+const Tn=[LH.x,LH.y-2,LH.z];   // lighthouse focus
+const Td=[docks[0].x-2,1.5,docks[0].z];  // dock focus
+// multi-keyframe ~26s journey: high overview of the whole bay -> sweep along the
+// coast -> push in low over the water toward the docks -> rise & pan to the
+// lighthouse -> pull back to a hero wide of the golden bay.
+const KF=[
+  [[58,62,86],[6,3,0]],            // 0 establish: wide over the bay, sun ahead
+  [[40,30,64],[2,4,-6]],           // 1 descend toward the harbor
+  [[14,9,40],[Td[0],Td[1],Td[2]]], // 2 skim low over the water to the docks
+  [[ -2,6,16],[Td[0]-4,2,Td[1]]],  // 3 push-in on the moored boats
+  [[-18,12,2],[Tn[0],Tn[1],Tn[2]]],// 4 turn out to sea toward the lighthouse
+  [[LH.x+22,16,LH.z+18],[Tn[0],Tn[1],Tn[2]]], // 5 orbit the lighthouse
+  [[LH.x+6,30,LH.z-26],[6,2,0]],   // 6 rise & pan back across the bay
+  [[64,54,-70],[8,3,0]],           // 7 hero wide, golden water leading the eye
+];
+function tourPose(u){const N=KF.length-1;const seg=Math.min(N-1,Math.floor(u*N));const lt=sm(u*N-seg);
+  return{pos:L(KF[seg][0],KF[seg+1][0],lt),tgt:L(KF[seg][1],KF[seg+1][1],lt)};}
+function camPose(u){
+  if(CAM==='wide'){const a=0.5+0.16*u;return{pos:new THREE.Vector3(Math.sin(a)*88,60,Math.cos(a)*88),tgt:new THREE.Vector3(4,3,0)};}
+  if(CAM==='orbit'){const a=u*4+0.4;return{pos:new THREE.Vector3(LH.x+Math.cos(a)*34,24,LH.z+Math.sin(a)*34),tgt:new THREE.Vector3(LH.x,LH.y-3,LH.z)};}
+  if(CAM==='harbor'){return{pos:new THREE.Vector3(18-30*u,7+Math.sin(u*7)*2,34-40*u),tgt:new THREE.Vector3(Td[0]-4,2,Td[1])};}
+  if(CAM==='lighthouse'){const a=u*Math.PI*1.6;return{pos:new THREE.Vector3(LH.x+Math.cos(a)*30,9+u*6,LH.z+Math.sin(a)*30),tgt:new THREE.Vector3(LH.x,LH.y-5,LH.z)};}
+  return tourPose(u);}
+
+/* ---------- audio: harbor ambience (low surf wash + lapping + lazy bell) ---------- */
+let ac=null,master=null;
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.gain.value=0.5;master.connect(ac.destination);
+  // ---- surf: filtered noise, slowly swelling ----
+  const noiseBuf=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);const nd=noiseBuf.getChannelData(0);
+  for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
+  const surf=ac.createBufferSource();surf.buffer=noiseBuf;surf.loop=true;
+  const sf=ac.createBiquadFilter();sf.type='lowpass';sf.frequency.value=420;
+  const sg=ac.createGain();sg.gain.value=0.10;surf.connect(sf);sf.connect(sg);sg.connect(master);surf.start();
+  // slow LFO swell on the surf
+  const lfo=ac.createOscillator();lfo.frequency.value=0.12;const lg=ac.createGain();lg.gain.value=0.05;
+  lfo.connect(lg);lg.connect(sg.gain);lfo.start();
+  // ---- warm pad drone ----
+  const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=520;lp.connect(master);
+  [82.4,82.8,123.5].forEach(f=>{const o=ac.createOscillator();o.type='sawtooth';o.frequency.value=f;const g=ac.createGain();g.gain.value=0.035;o.connect(g);g.connect(lp);o.start();});
+  // ---- buoy bell: occasional soft chime tied to the swell ----
+  function bell(t0){const f=587.33;[1,2.01,2.98].forEach((mu,i)=>{const o=ac.createOscillator();o.type='sine';o.frequency.value=f*mu;
+    const g=ac.createGain();g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(0.06/(i+1),t0+0.01);g.gain.exponentialRampToValueAtTime(0.0008,t0+3.0);
+    o.connect(g);g.connect(master);o.start(t0);o.stop(t0+3.2);});}
+  for(let k=0;k<6;k++)bell(ac.currentTime+2+k*4.2);
+}
+const hud=document.getElementById('hud');hud.querySelector('.day').textContent=
+  (mood==='night'?'· HARBOR · NIGHT WATCH ·':mood==='dawn'?'· HARBOR · FIRST LIGHT ·':'· HARBOR · GOLDEN HOUR ·');
+let started=false;function start(){if(started)return;started=true;try{initAudio();if(ac&&ac.state==='suspended')ac.resume();}catch(e){}document.getElementById('boot').classList.add('gone');}
+addEventListener('pointerdown',start);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);if(composer)composer.setSize(innerWidth,innerHeight);});
+window.__start=start;if(PARAMS.get('hud')==='0')hud.style.display='none';if(PARAMS.get('autostart')==='1')setTimeout(start,150);
+
+/* ---------- bloom ---------- */
+let composer=null;
+if(typeof THREE.UnrealBloomPass!=='undefined'&&M.bloom>0){composer=new THREE.EffectComposer(renderer);
+  composer.addPass(new THREE.RenderPass(scene,camera));
+  composer.addPass(new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),M.bloom,0.7,0.78));}
+
+/* ---------- per-frame ---------- */
+const tmpV=new THREE.Vector3();
+const cA=new THREE.Color(M.sea[0]),cB=new THREE.Color(M.sea[1]);
+function renderFrame(t){
+  const u=Math.min(1,t/SECS);
+  // camera
+  const P=camPose(u);camera.position.copy(P.pos);camera.lookAt(P.tgt);
+
+  // ---- animate the sea voxels (height + crest coloring) ----
+  for(let i=0;i<seaCells.length;i++){
+    const x=seaCells[i][0], z=seaCells[i][1];
+    const h=waveH(x,z,t);
+    seaMtx.makeTranslation(x, SEA_Y-0.25+h*0.5, z);
+    seaScl.set(1,1,1);
+    seaMtx.scale(seaScl);
+    seaMesh.setMatrixAt(i,seaMtx);
+    const crest=Math.min(1,Math.max(0,(h+0.25)/0.6));
+    seaCol.copy(cA).lerp(cB,crest*0.9+0.1);
+    seaMesh.setColorAt(i,seaCol);
+  }
+  seaMesh.instanceMatrix.needsUpdate=true;
+  if(seaMesh.instanceColor)seaMesh.instanceColor.needsUpdate=true;
+
+  // ---- boats bob with the wave field + slow drift ----
+  boats.forEach(b=>{
+    let bx=b.bx, bz=b.bz;
+    if(b.drift){ bx=b.bx+Math.sin(t*0.18*b.drift+b.ph)* (3.0); }
+    const h=waveH(bx,bz,t);
+    b.g.position.set(bx,SEA_Y-0.1+h*0.5,bz);
+    b.g.rotation.z=Math.sin(t*0.9+b.ph)*0.06 + (waveH(bx+1,bz,t)-h)*0.4;
+    b.g.rotation.x=Math.sin(t*0.7+b.ph*1.7)*0.05;
+  });
+
+  // ---- lighthouse beam sweep + pulsing glow ----
+  beamPivot.rotation.y = t*0.7;
+  const pulse=0.5+0.5*Math.sin(t*0.7*1.0);
+  beamMat.opacity=(M.beam*0.5)*(0.55+0.45*pulse);
+  lampGlow.intensity=M.beam*1.6*(0.6+0.4*pulse);
+
+  // ---- chimney smoke rises & drifts downwind ----
+  smokes.forEach(parts=>parts.forEach(p=>{
+    p.t+=0.0016*(1+0.0);if(p.t>1)p.t-=1;
+    const rise=p.t*4.5;
+    p.sp.position.set(p.base.x - rise*0.5 + Math.sin(t*0.6+p.sway)*0.4,
+                      p.base.y + rise,
+                      p.base.z + Math.cos(t*0.5+p.sway)*0.4);
+    p.sp.scale.setScalar(0.6+p.t*2.6);
+    p.sp.material.opacity=Math.max(0,(0.5*(1-p.t)*(p.t>0.04?1:p.t/0.04)));
+  }));
+
+  // ---- gulls circle ----
+  gulls.forEach(g=>{
+    g.a+=0.006*g.sp2*60*0.016;g.wing+=0.3;
+    g.sp.position.set(g.cx+Math.cos(g.a)*g.r, g.y+Math.sin(g.a*2)*0.8, g.cz+Math.sin(g.a)*g.r);
+    g.sp.material.rotation=Math.sin(g.wing)*0.2 + g.a + Math.PI/2;
+    g.sp.scale.setScalar(1.4+Math.abs(Math.sin(g.wing))*0.4);
+  });
+
+  (composer?composer.render():renderer.render(scene,camera));
+}
+window.__tick=(dt)=>{elapsed+=dt;renderFrame(elapsed);};
+let last=performance.now(),elapsed=0;
+function animate(){requestAnimationFrame(animate);const now=performance.now();let dt=(now-last)/1000;last=now;if(dt>0.05)dt=0.05;elapsed+=dt;renderFrame(elapsed);}
+if(!FIXED)animate();
+window.__READY__=true;
+}
+</script></body></html>
